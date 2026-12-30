@@ -13,6 +13,7 @@
 	import ContainerList from '#lib/components/ContainerList.svelte';
 	import DeploymentPanel from '#lib/components/DeploymentPanel.svelte';
 	import FileEditor from '#lib/components/FileEditor.svelte';
+	import GenerateFiles from '#lib/components/GenerateFiles.svelte';
 	import HistoryList from '#lib/components/HistoryList.svelte';
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import PendingRemoval from '#lib/components/PendingRemoval.svelte';
@@ -78,6 +79,14 @@
 		tab = id;
 		if (!opened.includes(id)) opened.push(id);
 	}
+
+	/** Changing it loads the files again, once new ones were generated. */
+	let filesRevision = $state(0);
+
+	const canGenerate = (error: unknown) =>
+		containers.length > 0 &&
+		error instanceof ApiError &&
+		['file_unavailable', 'file_not_mounted', 'not_found'].includes(error.code);
 
 	async function reloadCompose(path: string) {
 		const files = await getComposeFiles(name);
@@ -171,44 +180,54 @@
 	<!-- Hidden rather than removed, to keep unsaved changes when switching tabs. -->
 	{#if opened.includes('compose')}
 		<div class="files" hidden={tab !== 'compose'}>
-			{#await getComposeFiles(name)}
-				<p>Loading compose file...</p>
-			{:then files}
-				{#each files as file (file.path)}
-					<FileEditor
-						yaml
-						path={file.path}
-						content={file.content}
-						save={(content, previous) => saveComposeFile(name, file.path, content, previous)}
-						reload={() => reloadCompose(file.path)}
-						ondeploy={() => deploy()}
-						deploying={deployment.busy}
-						onchanged={(changed) => (unsaved[`compose ${file.path}`] = changed)}
-					/>
-				{/each}
-			{:catch error}
-				<p class="error" role="alert">{error.message}</p>
-			{/await}
+			{#key filesRevision}
+				{#await getComposeFiles(name)}
+					<p>Loading compose file...</p>
+				{:then files}
+					{#each files as file (file.path)}
+						<FileEditor
+							yaml
+							path={file.path}
+							content={file.content}
+							save={(content, previous) => saveComposeFile(name, file.path, content, previous)}
+							reload={() => reloadCompose(file.path)}
+							ondeploy={() => deploy()}
+							deploying={deployment.busy}
+							onchanged={(changed) => (unsaved[`compose ${file.path}`] = changed)}
+						/>
+					{/each}
+				{:catch error}
+					<p class="error" role="alert">{error.message}</p>
+					{#if canGenerate(error)}
+						<GenerateFiles stack={name} onsaved={() => filesRevision++} />
+					{/if}
+				{/await}
+			{/key}
 		</div>
 	{/if}
 
 	{#if opened.includes('env')}
 		<div hidden={tab !== 'env'}>
-			{#await getEnvFile(name)}
-				<p>Loading .env file...</p>
-			{:then file}
-				<FileEditor
-					path={file.path}
-					content={file.content}
-					save={(content, previous) => saveEnvFile(name, content, previous)}
-					reload={async () => (await getEnvFile(name)).content}
-					ondeploy={() => deploy()}
-					deploying={deployment.busy}
-					onchanged={(changed) => (unsaved.env = changed)}
-				/>
-			{:catch error}
-				<p class="error" role="alert">{error.message}</p>
-			{/await}
+			{#key filesRevision}
+				{#await getEnvFile(name)}
+					<p>Loading .env file...</p>
+				{:then file}
+					<FileEditor
+						path={file.path}
+						content={file.content}
+						save={(content, previous) => saveEnvFile(name, content, previous)}
+						reload={async () => (await getEnvFile(name)).content}
+						ondeploy={() => deploy()}
+						deploying={deployment.busy}
+						onchanged={(changed) => (unsaved.env = changed)}
+					/>
+				{:catch error}
+					<p class="error" role="alert">{error.message}</p>
+					{#if canGenerate(error)}
+						<p>Cale can generate it with the compose file, from the "Compose file" tab.</p>
+					{/if}
+				{/await}
+			{/key}
 		</div>
 	{/if}
 </Shell>

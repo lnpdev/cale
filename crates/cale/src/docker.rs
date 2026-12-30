@@ -12,8 +12,8 @@ use bollard::{
     container::LogOutput,
     errors::Error,
     models::{
-        ContainerState, ContainerStateStatusEnum, ContainerSummary, ContainerSummaryStateEnum,
-        HealthStatusEnum,
+        ContainerInspectResponse, ContainerState, ContainerStateStatusEnum, ContainerSummary,
+        ContainerSummaryStateEnum, HealthStatusEnum, ImageInspect, NetworkInspect,
     },
     query_parameters::{
         ContainerArchiveInfoOptionsBuilder, InspectImageOptions, ListContainersOptionsBuilder,
@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::stack_files::StackFiles;
 
 // Docker has no notion of stacks, Compose keeps track of them with these labels.
-const PROJECT_LABEL: &str = "com.docker.compose.project";
+pub const PROJECT_LABEL: &str = "com.docker.compose.project";
 const SERVICE_LABEL: &str = "com.docker.compose.service";
 /// "True" for containers created by `docker compose run`.
 const ONE_OFF_LABEL: &str = "com.docker.compose.oneoff";
@@ -389,6 +389,83 @@ pub async fn find_stack_files(stack: &str) -> Result<Option<StackFiles>, Error> 
     let containers = stack_containers(stack, true).await?;
     let latest = containers.iter().max_by_key(|c| c.created);
     Ok(latest.and_then(stack_files))
+}
+
+/// Everything Docker knows about a stack.
+pub struct StackDetails {
+    pub services: Vec<ServiceDetails>,
+    /// By name.
+    pub networks: HashMap<String, NetworkInspect>,
+    /// Service of each container, by id.
+    pub ids: HashMap<String, String>,
+}
+
+pub struct ServiceDetails {
+    pub name: String,
+    pub replicas: usize,
+    /// The newest one when there are several.
+    pub container: ContainerInspectResponse,
+    /// Missing when it was deleted.
+    pub image: Option<ImageInspect>,
+}
+
+pub async fn stack_details(stack: &str) -> Result<StackDetails, Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    let mut ids = HashMap::new();
+    let mut newest: BTreeMap<String, (usize, ContainerSummary)> = BTreeMap::new();
+    for container in stack_containers(stack, true).await? {
+        if label(&container, ONE_OFF_LABEL).as_deref() == Some("True") {
+            continue;
+        }
+        let (Some(service), Some(id)) = (label(&container, SERVICE_LABEL), &container.id) else {
+            continue;
+        };
+        ids.insert(id.clone(), service.clone());
+        match newest.get_mut(&service) {
+            Some((replicas, known)) => {
+                *replicas += 1;
+                if container.created > known.created {
+                    *known = container;
+                }
+            }
+            None => {
+                newest.insert(service, (1, container));
+            }
+        }
+    }
+
+    let mut services = Vec::new();
+    let mut networks = HashMap::new();
+    for (name, (replicas, summary)) in newest {
+        let id = summary.id.unwrap_or_default();
+        let container = docker.inspect_container(&id, None).await?;
+        let image = container.image.as_deref().unwrap_or_default();
+        let image = docker
+            .inspect_image(image, None::<InspectImageOptions>)
+            .await
+            .ok();
+
+        let settings = container.network_settings.as_ref();
+        let used = settings.and_then(|settings| settings.networks.as_ref());
+        for network in used.into_iter().flat_map(HashMap::keys) {
+            if !networks.contains_key(network)
+                && let Ok(details) = docker.inspect_network(network, None).await
+            {
+                networks.insert(network.clone(), details);
+            }
+        }
+        services.push(ServiceDetails {
+            name,
+            replicas,
+            container,
+            image,
+        });
+    }
+    Ok(StackDetails {
+        services,
+        networks,
+        ids,
+    })
 }
 
 /// A folder of the host, or a volume, that a container sees at another path.

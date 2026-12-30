@@ -15,6 +15,7 @@ use super::{AppState, auth::User, error::ApiError, extract::JsonBody, history, s
 use crate::{
     deployments::{self, Action, Deployment, Operation, Status},
     docker::{self, ContainerAction, Listing, Stack, Volume},
+    generate::{self, Generated},
     locate,
     stack_files::{EnvFile, FileError, StackFiles, TextFile},
 };
@@ -37,7 +38,7 @@ pub async fn stacks(
     for stack in &listing.stacks {
         let known = remembered.remove(&stack.name);
         if let Some(files) = &stack.files
-            && known.as_ref() != Some(files)
+            && !known.is_some_and(|known| known.files == *files || known.is_replacing(files))
         {
             stacks::remember(&state.db, &stack.name, files).await?;
         }
@@ -231,6 +232,97 @@ pub async fn save_env_file(
         .await
         .map_err(ApiError::File)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Files made from the containers of a stack, only to show them.
+pub async fn generated_files(
+    State(state): State<AppState>,
+    Path((environment, stack)): Path<(String, String)>,
+) -> Result<Json<Generated>, ApiError> {
+    check_generation(&state, &environment, &stack).await?;
+    let details = docker::stack_details(&stack)
+        .await
+        .map_err(ApiError::Docker)?;
+    if details.services.is_empty() {
+        return Err(ApiError::BadRequest(
+            "This stack has no containers to generate the files from".to_owned(),
+        ));
+    }
+    Ok(Json(generate::generate(&stack, &details)))
+}
+
+#[derive(Deserialize)]
+pub struct GeneratedBody {
+    compose: String,
+    env: String,
+}
+
+/// Writes the files in a new folder and uses them from now on. The containers and the
+/// original files stay as they are.
+pub async fn save_generated_files(
+    State(state): State<AppState>,
+    Path((environment, stack)): Path<(String, String)>,
+    JsonBody(body): JsonBody<GeneratedBody>,
+) -> Result<StatusCode, ApiError> {
+    check_generation(&state, &environment, &stack).await?;
+    let latest = state.deployments.latest(&stack);
+    if latest.is_some_and(|deployment| deployment.status == Status::Running) {
+        return Err(ApiError::AlreadyDeploying);
+    }
+    // The name becomes a folder, and it comes from the client.
+    if !is_valid_name(&stack) {
+        return Err(ApiError::BadRequest(
+            "Cale cannot create a folder with the name of this stack".to_owned(),
+        ));
+    }
+    let replaced = docker::find_stack_files(&stack)
+        .await
+        .map_err(ApiError::Docker)?;
+
+    let env = Some(body.env).filter(|env| !env.trim().is_empty());
+    let created = StackFiles::create(
+        &state.stacks_dir,
+        &stack,
+        body.compose.clone(),
+        env.clone(),
+    )
+    .await;
+    let files = match created {
+        // What is left of the original stack may be there, it must not be overwritten.
+        Err(FileError::Access { error, .. }) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let folder = format!("{stack}-generated");
+            StackFiles::create(&state.stacks_dir, &folder, body.compose, env).await
+        }
+        created => created,
+    }
+    .map_err(ApiError::File)?;
+    stacks::replace(&state.db, &stack, &files, replaced.as_ref()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// The original files are always better, so they are only replaced when out of reach.
+async fn check_generation(
+    state: &AppState,
+    environment: &str,
+    stack: &str,
+) -> Result<(), ApiError> {
+    require_local(environment)?;
+    if docker::runs_cale(stack).await.map_err(ApiError::Docker)? {
+        return Err(ApiError::OwnContainer);
+    }
+    let compose = match reach_files(state, environment, stack).await {
+        Ok(files) => files.read_compose().await,
+        Err(ApiError::File(error)) => Err(error),
+        // Containers without the labels about their files.
+        Err(ApiError::NotFound) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if compose.is_ok() {
+        return Err(ApiError::BadRequest(
+            "Cale can read the files of this stack, there is no need to generate them".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// The last deployment, `null` when there was none since Cale started.
@@ -436,10 +528,10 @@ async fn find_files(
     let files = docker::find_stack_files(stack)
         .await
         .map_err(ApiError::Docker)?;
-    match files {
-        Some(files) => Ok(files),
-        None => stacks::find(&state.db, stack)
-            .await?
-            .ok_or(ApiError::NotFound),
+    match (files, stacks::find(&state.db, stack).await?) {
+        (Some(files), Some(known)) if known.is_replacing(&files) => Ok(known.files),
+        (Some(files), _) => Ok(files),
+        (None, Some(known)) => Ok(known.files),
+        (None, None) => Err(ApiError::NotFound),
     }
 }

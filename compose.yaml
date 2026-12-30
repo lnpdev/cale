@@ -13,8 +13,6 @@ services:
       - cale-data:/data
       # Gives Cale full control over Docker, which amounts to root access on this machine.
       - /var/run/docker.sock:/var/run/docker.sock
-      # Lets Cale open the files of stacks that Arcane or Portainer keep in a volume.
-      - /var/lib/docker/volumes:/var/lib/docker/volumes
       # Folder where Cale creates stacks. Add a line for each other folder that holds
       # some, both paths must be identical.
       - /opt/stacks:/opt/stacks

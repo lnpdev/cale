@@ -26,6 +26,10 @@ fn environment_routes() -> Router<AppState> {
             get(environments::env_file).put(environments::save_env_file),
         )
         .route(
+            "/environments/{environment}/stacks/{stack}/generated",
+            get(environments::generated_files).post(environments::save_generated_files),
+        )
+        .route(
             "/environments/{environment}/stacks/{stack}/deployment",
             get(environments::deployment).post(environments::control_stack),
         )

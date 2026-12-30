@@ -59,6 +59,8 @@ Cale lists every stack already running on the machine. To edit and redeploy thos
 
 Stacks deployed from Arcane, Portainer or another container work too. Cale looks for the container that has their files and opens them where they are, `.env` included. If it needs one more folder, the error gives the line to add. If a redeploy would move a `./data` folder elsewhere on the host, Cale stops before changing anything.
 
+When the files are lost or out of reach, Cale can write new ones from the running containers: open the **Compose file** tab of the stack and choose **Generate from containers**. You check the result before it is saved to a new folder in `/opt/stacks`. Docker does not keep everything: comments, `build` sections and services without a container are lost, and Cale guesses which values belong in `.env`. After that, deploy this stack from Cale only, another tool would put its own version back.
+
 ## Several machines
 
 One Cale can manage the Docker of other machines. Each one runs an agent, from the same image, that connects to your Cale by itself: no port to open on that machine.

@@ -71,6 +71,13 @@ export interface EnvFile {
 	content: string | null;
 }
 
+export interface GeneratedFiles {
+	compose: string;
+	/** Empty when nothing looks like a secret. */
+	env: string;
+	warnings: string[];
+}
+
 export type ContainerAction = 'start' | 'stop' | 'restart' | 'remove';
 
 /** `deploy` applies the compose and .env files, `update` pulls the images first. */
@@ -268,6 +275,14 @@ export const rollBack = (stack: string, id: number) =>
 /** Answers once the action is done, stopping can take a while. */
 export const controlContainer = (id: string, action: ContainerAction) =>
 	post<void>(`${environmentPath()}/containers/${encodeURIComponent(id)}/${action}`);
+
+/** Makes files from the containers of a stack, nothing is written yet. */
+export const generateFiles = (stack: string) =>
+	request<GeneratedFiles>(`${stacksPath()}/${encodeURIComponent(stack)}/generated`);
+
+/** Cale uses these files from then on, the containers only change on the next deployment. */
+export const saveGeneratedFiles = (stack: string, compose: string, env: string) =>
+	post<void>(`${stacksPath()}/${encodeURIComponent(stack)}/generated`, { compose, env });
 
 export const getEnvFile = (stack: string) =>
 	request<EnvFile>(`${stacksPath()}/${encodeURIComponent(stack)}/env`);

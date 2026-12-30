@@ -114,7 +114,7 @@ impl IntoResponse for ApiError {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "file_not_mounted",
                 format!(
-                    "Cale found {} but cannot open it. Add this line to the volumes in the compose.yaml of Cale on this machine, then run docker compose up -d there: - {folder}:{folder}",
+                    "Cale found {} but cannot open it. To give access to it, add this line to the volumes in the compose.yaml of Cale on this machine, then run docker compose up -d there: - {folder}:{folder}",
                     path.display(),
                     folder = folder.display()
                 )
