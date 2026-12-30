@@ -23,6 +23,10 @@ pub fn router(state: AppState) -> Router {
             "/environments/{environment}/stacks/{stack}/env",
             get(environments::env_file).put(environments::save_env_file),
         )
+        .route(
+            "/environments/{environment}/stacks/{stack}/deployment",
+            get(environments::deployment).post(environments::deploy),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,

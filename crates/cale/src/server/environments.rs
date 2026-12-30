@@ -1,10 +1,15 @@
 use std::path::PathBuf;
 
-use axum::{Json, extract::Path, http::StatusCode};
+use axum::{
+    Json,
+    extract::{Path, State},
+    http::StatusCode,
+};
 use serde::Deserialize;
 
-use super::{error::ApiError, extract::JsonBody};
+use super::{AppState, error::ApiError, extract::JsonBody};
 use crate::{
+    deployments::Deployment,
     docker::{self, Listing},
     stack_files::{ComposeFile, EnvFile, StackFiles},
 };
@@ -72,6 +77,33 @@ pub async fn save_env_file(
         .await
         .map_err(ApiError::File)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// The last deployment, `null` when there was none since Cale started.
+pub async fn deployment(
+    State(state): State<AppState>,
+    Path((environment, stack)): Path<(String, String)>,
+) -> Result<Json<Option<Deployment>>, ApiError> {
+    require_local(&environment)?;
+    Ok(Json(state.deployments.latest(&stack)))
+}
+
+pub async fn deploy(
+    State(state): State<AppState>,
+    Path((environment, stack)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let files = find_files(&environment, &stack).await?;
+    if files.runs_cale {
+        return Err(ApiError::OwnStack);
+    }
+    // Gives a clearer error than Compose when the files are not mounted.
+    files.clone().read_compose().await.map_err(ApiError::File)?;
+
+    if state.deployments.start(stack, files) {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::AlreadyDeploying)
+    }
 }
 
 fn require_local(environment: &str) -> Result<(), ApiError> {

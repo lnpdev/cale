@@ -65,6 +65,11 @@ export interface EnvFile {
 	content: string | null;
 }
 
+export interface Deployment {
+	status: 'running' | 'succeeded' | 'failed';
+	log: string;
+}
+
 type Fetch = typeof fetch;
 
 async function request<T>(path: string, init?: RequestInit, fetcher: Fetch = fetch): Promise<T> {
@@ -140,6 +145,14 @@ export const saveComposeFile = (
 	previous: string | null
 ) =>
 	send<void>('PUT', `${STACKS}/${encodeURIComponent(stack)}/compose`, { path, content, previous });
+
+/** The last deployment, `null` when there was none since Cale started. */
+export const getDeployment = (stack: string) =>
+	request<Deployment | null>(`${STACKS}/${encodeURIComponent(stack)}/deployment`);
+
+/** Only starts it, follow it with `getDeployment`. */
+export const startDeployment = (stack: string) =>
+	post<void>(`${STACKS}/${encodeURIComponent(stack)}/deployment`);
 
 export const getEnvFile = (stack: string) =>
 	request<EnvFile>(`${STACKS}/${encodeURIComponent(stack)}/env`);

@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    fs,
     path::PathBuf,
 };
 
@@ -19,6 +20,7 @@ use crate::stack_files::StackFiles;
 const PROJECT_LABEL: &str = "com.docker.compose.project";
 const SERVICE_LABEL: &str = "com.docker.compose.service";
 const CONFIG_FILES_LABEL: &str = "com.docker.compose.project.config_files";
+const ENV_FILES_LABEL: &str = "com.docker.compose.project.environment_file";
 const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
 
 #[derive(Serialize)]
@@ -111,19 +113,34 @@ pub async fn find_stack_files(stack: &str) -> Result<Option<StackFiles>, Error> 
 
     // After a partial redeploy, the latest container has the up to date paths.
     let containers = docker.list_containers(Some(options)).await?;
+    let runs_cale = containers.iter().any(is_own_container);
     let latest = containers.into_iter().max_by_key(|c| c.created);
 
     Ok(latest.and_then(|container| {
         let working_dir = PathBuf::from(label(&container, WORKING_DIR_LABEL)?);
-        let config_files = label(&container, CONFIG_FILES_LABEL)?
-            .split(',')
-            .map(|path| working_dir.join(path))
-            .collect();
+        let paths = |list: String| list.split(',').map(|path| working_dir.join(path)).collect();
+        let config_files = paths(label(&container, CONFIG_FILES_LABEL)?);
+        let env_files = label(&container, ENV_FILES_LABEL)
+            .map(paths)
+            .unwrap_or_default();
         Some(StackFiles {
             working_dir,
             config_files,
+            env_files,
+            runs_cale,
         })
     }))
+}
+
+/// By default, the hostname inside a container is the start of its id.
+fn is_own_container(container: &ContainerSummary) -> bool {
+    let hostname = fs::read_to_string("/etc/hostname").unwrap_or_default();
+    let hostname = hostname.trim();
+    hostname.len() == 12
+        && container
+            .id
+            .as_ref()
+            .is_some_and(|id| id.starts_with(hostname))
 }
 
 impl From<ContainerSummary> for Container {

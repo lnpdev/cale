@@ -16,7 +16,7 @@ docker compose logs cale
 
 All data lives in the `cale-data` volume.
 
-To edit compose and `.env` files from Cale, mount the folder that holds your stacks at the same path inside the container. There is a commented example in `compose.yaml`.
+To edit compose and `.env` files and redeploy stacks from Cale, mount the folder that holds your stacks at the same path inside the container. There is a commented example in `compose.yaml`.
 
 ## Development
 

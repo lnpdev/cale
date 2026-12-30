@@ -11,7 +11,7 @@ services:
       - cale-data:/data
       # Gives Cale full control over Docker, which amounts to root access on this machine.
       - /var/run/docker.sock:/var/run/docker.sock
-      # Folder holding your stacks, needed to edit their compose and .env files.
+      # Folder holding your stacks, needed to edit their files and redeploy them.
       # Both paths must be identical.
       # - /opt/stacks:/opt/stacks
 

@@ -1,3 +1,4 @@
+mod deployments;
 mod docker;
 mod server;
 mod stack_files;

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { getComposeFiles, getEnvFile, saveComposeFile, saveEnvFile } from '#lib/api.ts';
 	import ContainerList from '#lib/components/ContainerList.svelte';
+	import DeploymentPanel from '#lib/components/DeploymentPanel.svelte';
 	import FileEditor from '#lib/components/FileEditor.svelte';
 	import Shell from '#lib/components/Shell.svelte';
+	import { watchDeployment } from '#lib/deployment.svelte.ts';
 	import { watchStacks } from '#lib/stacks.svelte.ts';
 	import type { PageProps } from './$types';
 
@@ -21,6 +23,19 @@
 	const containers = $derived(
 		docker.listing?.stacks.find((stack) => stack.name === name)?.containers ?? []
 	);
+
+	const deployment = watchDeployment(() => name, docker.refresh);
+
+	/** Files with unsaved changes. Keys start with the id of their tab. */
+	const unsaved = $state<Record<string, boolean>>({});
+	const isUnsaved = (id: Tab) =>
+		Object.entries(unsaved).some(([key, changed]) => changed && key.startsWith(id));
+
+	function redeploy() {
+		const incomplete = TABS.some(({ id }) => isUnsaved(id));
+		if (incomplete && !confirm('Your unsaved changes will not be applied. Redeploy anyway?')) return;
+		deployment.start();
+	}
 
 	let tab = $state<Tab>('containers');
 	// Files are fetched when their tab is first opened, .env files often hold secrets.
@@ -48,11 +63,26 @@
 		</svg>
 		All stacks
 	</a>
-	<h1>{name}</h1>
+	<div class="title">
+		<h1>{name}</h1>
+		<button class="redeploy" onclick={redeploy} disabled={deployment.busy || !containers.length}>
+			Redeploy
+		</button>
+	</div>
+
+	{#if deployment.current || deployment.error}
+		<DeploymentPanel
+			deployment={deployment.current}
+			error={deployment.error}
+			onclose={deployment.dismiss}
+		/>
+	{/if}
 
 	<div class="tabs">
 		{#each TABS as { id, label } (id)}
-			<button aria-pressed={tab === id} onclick={() => open(id)}>{label}</button>
+			<button class="tab" aria-pressed={tab === id} onclick={() => open(id)}>
+				{label}{isUnsaved(id) ? ', unsaved' : ''}
+			</button>
 		{/each}
 	</div>
 
@@ -79,6 +109,9 @@
 						content={file.content}
 						save={(content, previous) => saveComposeFile(name, file.path, content, previous)}
 						reload={() => reloadCompose(file.path)}
+						ondeploy={redeploy}
+						deploying={deployment.busy}
+						onchanged={(changed) => (unsaved[`compose ${file.path}`] = changed)}
 					/>
 				{/each}
 			{:catch error}
@@ -97,6 +130,9 @@
 					content={file.content}
 					save={(content, previous) => saveEnvFile(name, content, previous)}
 					reload={async () => (await getEnvFile(name)).content}
+					ondeploy={redeploy}
+					deploying={deployment.busy}
+					onchanged={(changed) => (unsaved.env = changed)}
 				/>
 			{:catch error}
 				<p class="error" role="alert">{error.message}</p>
@@ -133,7 +169,30 @@
 		border-bottom: 1px solid var(--color-line);
 	}
 
-	button {
+	.title {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
+
+	.redeploy {
+		flex: none;
+		min-height: 2.5rem;
+		padding: 0 1rem;
+		border: 1px solid var(--color-edge);
+		border-radius: var(--radius);
+		background: none;
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	.redeploy:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+
+	.tab {
 		min-height: 2.75rem;
 		padding: 0 1rem;
 		border: 0;
@@ -142,11 +201,12 @@
 		cursor: pointer;
 	}
 
-	button:hover {
+	.redeploy:hover,
+	.tab:hover {
 		background: var(--color-zinc);
 	}
 
-	button[aria-pressed='true'] {
+	.tab[aria-pressed='true'] {
 		border-bottom-color: var(--color-accent);
 		font-weight: 600;
 	}

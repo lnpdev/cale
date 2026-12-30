@@ -13,9 +13,14 @@ use tokio::task::spawn_blocking;
 const MAX_SIZE: u64 = 1024 * 1024;
 
 /// Where Compose found the files of a stack.
+#[derive(Clone)]
 pub struct StackFiles {
     pub working_dir: PathBuf,
     pub config_files: Vec<PathBuf>,
+    /// Files given with `--env-file`. When empty, Compose reads `.env` by itself.
+    pub env_files: Vec<PathBuf>,
+    /// Whether this Cale runs in a container of the stack.
+    pub runs_cale: bool,
 }
 
 #[derive(Serialize)]

@@ -18,6 +18,9 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked && cp target/release/cale /usr/local/bin/cale
 
 FROM debian:trixie-slim
+# Cale redeploys stacks with the Compose CLI, buildx is there for stacks that build images.
+COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 COPY --from=server /usr/local/bin/cale /usr/local/bin/cale
 ENV CALE_LISTEN=0.0.0.0:4280 CALE_DATA_DIR=/data
 VOLUME /data

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import { ApiError } from '#lib/api.ts';
 	import CodeEditor from './CodeEditor.svelte';
@@ -11,9 +11,24 @@
 		yaml?: boolean;
 		save: (content: string, previous: string | null) => Promise<void>;
 		reload: () => Promise<string | null>;
+		/** Called after a save, when asked to redeploy too. */
+		ondeploy: () => void;
+		/** True while the stack is being redeployed. */
+		deploying: boolean;
+		/** Tells whether there are unsaved changes. */
+		onchanged: (changed: boolean) => void;
 	}
 
-	let { path, content, yaml = false, save, reload }: Props = $props();
+	let {
+		path,
+		content,
+		yaml = false,
+		save,
+		reload,
+		ondeploy,
+		deploying,
+		onchanged
+	}: Props = $props();
 
 	/** Last known content of the file on disk. */
 	let original = $state(untrack(() => content));
@@ -27,6 +42,8 @@
 	let pending = $state(false);
 
 	const changed = $derived(draft !== (original ?? ''));
+
+	$effect(() => onchanged(changed));
 
 	async function run(action: () => Promise<void>) {
 		if (pending) return;
@@ -43,7 +60,7 @@
 		}
 	}
 
-	function submit() {
+	function submit(deploy = false) {
 		if (!changed) return;
 		run(async () => {
 			// Typing can go on while the request is pending.
@@ -51,6 +68,11 @@
 			await save(content, original);
 			original = content;
 			saved = true;
+			if (deploy) {
+				// Lets `onchanged` report the save first.
+				await tick();
+				ondeploy();
+			}
 		});
 	}
 
@@ -91,15 +113,18 @@
 		{:else if changed}
 			<button onclick={discard} disabled={pending}>Discard</button>
 		{/if}
-		<button class="primary" onclick={submit} disabled={!changed || pending}>
-			{original === null ? 'Create file' : 'Save'}
+		<button onclick={() => submit()} disabled={!changed || pending}>Save</button>
+		<button
+			class="primary"
+			onclick={() => submit(true)}
+			disabled={!changed || pending || deploying}
+		>
+			Save and redeploy
 		</button>
 	</div>
 
 	{#if error}
 		<p class="error" role="alert">{error}</p>
-	{:else if saved && !changed}
-		<p>To apply it, run <code>docker compose up -d</code> in the folder of this stack.</p>
 	{:else if original === null}
 		<p>This file does not exist yet. Write one <code>KEY=value</code> per line to create it.</p>
 	{/if}
@@ -110,7 +135,7 @@
 			label={path}
 			{yaml}
 			onchange={(content) => (draft = content)}
-			onsave={submit}
+			onsave={() => submit()}
 		/>
 	{/key}
 </section>

@@ -20,6 +20,8 @@ pub enum ApiError {
     TooManyAttempts,
     Docker(bollard::errors::Error),
     File(FileError),
+    AlreadyDeploying,
+    OwnStack,
     Internal(anyhow::Error),
 }
 
@@ -98,6 +100,16 @@ impl IntoResponse for ApiError {
                 StatusCode::CONFLICT,
                 "file_changed",
                 "This file was changed outside of Cale since you opened it".into(),
+            ),
+            Self::AlreadyDeploying => (
+                StatusCode::CONFLICT,
+                "already_deploying",
+                "This stack is already being redeployed".into(),
+            ),
+            Self::OwnStack => (
+                StatusCode::CONFLICT,
+                "own_stack",
+                "Cale runs in this stack and would stop itself halfway. Run docker compose up -d on the host instead.".into(),
             ),
             Self::Internal(error) => {
                 // Details stay in the logs, clients only get a generic message.

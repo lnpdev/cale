@@ -17,12 +17,14 @@ use tokio::{
 };
 use tower_http::trace::TraceLayer;
 
+use crate::deployments::Deployments;
 use auth::Auth;
 
 #[derive(Clone)]
 struct AppState {
     db: SqlitePool,
     auth: Arc<Auth>,
+    deployments: Deployments,
 }
 
 pub async fn run(listen: SocketAddr, data_dir: &Path) -> anyhow::Result<()> {
@@ -34,6 +36,7 @@ pub async fn run(listen: SocketAddr, data_dir: &Path) -> anyhow::Result<()> {
     let app = router(AppState {
         db: db.clone(),
         auth,
+        deployments: Deployments::default(),
     });
 
     let listener = TcpListener::bind(listen)
