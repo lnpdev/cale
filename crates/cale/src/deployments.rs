@@ -14,7 +14,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncRead, BufReader},
     process::Command,
     task::JoinHandle,
-    time::sleep,
+    time::{sleep, timeout},
 };
 
 use crate::{
@@ -32,6 +32,8 @@ const STABLE_AFTER: Duration = Duration::from_secs(10);
 const MAX_WAIT: Duration = Duration::from_secs(60);
 /// Health checks can have a long start period, Docker decides when they fail.
 const MAX_HEALTH_WAIT: Duration = Duration::from_secs(5 * 60);
+/// For each command of the image cleanup, a slow registry must not block the stack.
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Compose prefers environment variables over the .env file, so the ones of Cale
 /// must not reach it, apart from what the CLI needs to find Docker.
@@ -50,7 +52,7 @@ const KEPT_VARIABLES: [&str; 6] = [
 pub enum Action {
     /// Applies the compose and .env files.
     Deploy,
-    /// Pulls the images first, then does the same as `Deploy`.
+    /// Pulls the images first, does the same as `Deploy`, then removes the old images.
     Update,
     Start,
     Stop,
@@ -182,7 +184,10 @@ impl Deployments {
             return Ok(false);
         }
 
+        let mut old_images = Vec::new();
         if pull {
+            // Read before pulling, an image can lose its digest when its tag moves.
+            old_images = docker::used_images(stack).await.unwrap_or_default();
             self.log(stack, "Pulling images\n");
             let pull = self.compose(stack, Some(files), &["pull", "--ignore-buildable"]);
             if !pull.await? {
@@ -199,7 +204,46 @@ impl Deployments {
         }
 
         self.log(stack, "Waiting for the containers to be ready\n");
-        self.wait_until_ready(stack, files).await
+        let ready = self.wait_until_ready(stack, files).await?;
+        // After a failure they stay, to roll back faster.
+        if ready {
+            self.remove_old_images(stack, old_images).await;
+        }
+        Ok(ready)
+    }
+
+    /// Only removes images that can be pulled again, a rollback may need them.
+    async fn remove_old_images(&self, stack: &str, old_images: Vec<UsedImage>) {
+        let Ok(current) = docker::used_images(stack).await else {
+            return;
+        };
+        for UsedImage {
+            service,
+            image_id,
+            digest,
+            ..
+        } in old_images
+        {
+            let still_used = current.iter().any(|image| image.image_id == image_id);
+            // It may already be gone when several services shared it.
+            if still_used || !docker::has_image(&image_id).await {
+                continue;
+            }
+
+            let can_be_pulled = match digest {
+                Some(digest) => succeeds(&["manifest", "inspect", &digest]).await,
+                None => false,
+            };
+            let result = if !can_be_pulled {
+                format!("Kept the old image of {service}, it could not be pulled again\n")
+            } else if succeeds(&["image", "rm", &image_id]).await {
+                format!("Removed the old image of {service}\n")
+            } else {
+                // Without --force, Docker refuses when a container or another tag uses it.
+                format!("Kept the old image of {service}, it is still used elsewhere\n")
+            };
+            self.log(stack, &result);
+        }
     }
 
     /// Compose only starts the containers, this tells whether they keep running.
@@ -413,6 +457,14 @@ fn compose_command(stack: &str, files: Option<&StackFiles>) -> Command {
         command.current_dir("/");
     }
     command
+}
+
+/// Runs a Docker command without showing its output.
+async fn succeeds(args: &[&str]) -> bool {
+    let mut command = docker_command();
+    command.args(args).stdin(Stdio::null()).kill_on_drop(true);
+    let output = timeout(CLEANUP_TIMEOUT, command.output()).await;
+    matches!(output, Ok(Ok(output)) if output.status.success())
 }
 
 fn docker_command() -> Command {
