@@ -1,4 +1,5 @@
-//! Redeploys stacks with the Compose CLI, and remembers the last run of each one.
+//! Redeploys, starts, stops and removes stacks with the Compose CLI, and remembers
+//! the last run of each one.
 
 use std::{
     collections::HashMap,
@@ -7,13 +8,16 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, BufReader},
     process::Command,
 };
 
-use crate::stack_files::StackFiles;
+use crate::{
+    docker::{self, RequestedStops},
+    stack_files::StackFiles,
+};
 
 /// Only the end of longer logs is kept, in bytes.
 const MAX_LOG: usize = 256 * 1024;
@@ -29,8 +33,21 @@ const KEPT_VARIABLES: [&str; 6] = [
     "DOCKER_CONFIG",
 ];
 
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Action {
+    /// Applies the compose and .env files.
+    Deploy,
+    Start,
+    Stop,
+    Restart,
+    /// Deletes the containers and networks, never the volumes.
+    Remove,
+}
+
 #[derive(Clone, Serialize)]
 pub struct Deployment {
+    action: Action,
     status: Status,
     log: String,
 }
@@ -53,8 +70,14 @@ impl Deployments {
     }
 
     /// Runs in the background, so it goes on when the browser is closed.
-    /// Returns `false` when this stack is already being redeployed.
-    pub fn start(&self, stack: String, files: StackFiles) -> bool {
+    /// Returns `false` when an action is already running on this stack.
+    pub fn start(
+        &self,
+        stack: String,
+        action: Action,
+        files: StackFiles,
+        stops: RequestedStops,
+    ) -> bool {
         {
             let mut deployments = self.lock();
             if let Some(latest) = deployments.get(&stack)
@@ -63,6 +86,7 @@ impl Deployments {
                 return false;
             }
             let deployment = Deployment {
+                action,
                 status: Status::Running,
                 log: String::new(),
             };
@@ -71,7 +95,14 @@ impl Deployments {
 
         let this = self.clone();
         tokio::spawn(async move {
-            let status = match this.deploy(&stack, &files).await {
+            let result = match action {
+                Action::Deploy => this.deploy(&stack, &files).await,
+                Action::Start => this.compose(&stack, None, &["start"]).await,
+                Action::Stop => this.stop(&stack, &stops).await,
+                Action::Restart => this.compose(&stack, None, &["restart"]).await,
+                Action::Remove => this.compose(&stack, None, &["down"]).await,
+            };
+            let status = match result {
                 Ok(true) => Status::Succeeded,
                 Ok(false) => Status::Failed,
                 Err(error) => {
@@ -88,38 +119,58 @@ impl Deployments {
 
     async fn deploy(&self, stack: &str, files: &StackFiles) -> io::Result<bool> {
         self.log(stack, "Checking the files of the stack\n");
-        if !self.compose(stack, files, &["config", "--quiet"]).await? {
+        let check = self.compose(stack, Some(files), &["config", "--quiet"]);
+        if !check.await? {
             self.log(stack, "These files are not valid, nothing was changed\n");
             return Ok(false);
         }
 
         self.log(stack, "Applying changes\n");
         // Never add --yes: it also accepts to recreate volumes, which deletes their data.
-        self.compose(stack, files, &["up", "--detach"]).await
+        self.compose(stack, Some(files), &["up", "--detach"]).await
     }
 
+    async fn stop(&self, stack: &str, stops: &RequestedStops) -> io::Result<bool> {
+        let running = docker::running_containers(stack).await.unwrap_or_default();
+        let succeeded = self.compose(stack, None, &["stop"]).await?;
+        stops.record(&running).await;
+        Ok(succeeded)
+    }
+
+    /// Without files, Compose finds the containers by their labels. Stopping a stack
+    /// then works even when its files are broken or missing.
     /// Returns whether the command succeeded.
-    async fn compose(&self, stack: &str, files: &StackFiles, args: &[&str]) -> io::Result<bool> {
+    async fn compose(
+        &self,
+        stack: &str,
+        files: Option<&StackFiles>,
+        args: &[&str],
+    ) -> io::Result<bool> {
         let mut command = Command::new("docker");
         command
             .args(["compose", "--ansi", "never", "--progress", "plain"])
-            .args(["--project-name", stack, "--project-directory"])
-            .arg(&files.working_dir);
-        for path in &files.config_files {
-            command.arg("--file").arg(path);
-        }
-        for path in &files.env_files {
-            command.arg("--env-file").arg(path);
+            .args(["--project-name", stack]);
+        if let Some(files) = files {
+            command.arg("--project-directory").arg(&files.working_dir);
+            for path in &files.config_files {
+                command.arg("--file").arg(path);
+            }
+            for path in &files.env_files {
+                command.arg("--env-file").arg(path);
+            }
+        } else {
+            // Away from any .env file, which Compose would read.
+            command.current_dir("/");
         }
 
         let variables = KEPT_VARIABLES
             .into_iter()
             .filter_map(|name| Some((name, env::var_os(name)?)));
+        command.args(args).env_clear().envs(variables);
+        if let Some(files) = files {
+            command.env("PWD", &files.working_dir);
+        }
         let mut child = command
-            .args(args)
-            .env_clear()
-            .envs(variables)
-            .env("PWD", &files.working_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

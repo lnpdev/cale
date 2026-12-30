@@ -25,7 +25,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/environments/{environment}/stacks/{stack}/deployment",
-            get(environments::deployment).post(environments::deploy),
+            get(environments::deployment).post(environments::control_stack),
+        )
+        .route(
+            "/environments/{environment}/containers/{container}/{action}",
+            post(environments::control_container),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),

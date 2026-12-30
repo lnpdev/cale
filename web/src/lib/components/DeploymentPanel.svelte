@@ -10,6 +10,16 @@
 	}
 
 	let { deployment, error, onclose }: Props = $props();
+
+	const TEXTS = {
+		deploy: { running: 'Redeploying...', succeeded: 'Redeployed', failed: 'Redeploy failed' },
+		start: { running: 'Starting...', succeeded: 'Started', failed: 'Start failed' },
+		stop: { running: 'Stopping...', succeeded: 'Stopped', failed: 'Stop failed' },
+		restart: { running: 'Restarting...', succeeded: 'Restarted', failed: 'Restart failed' },
+		remove: { running: 'Removing...', succeeded: 'Removed', failed: 'Remove failed' }
+	};
+
+	const text = $derived(deployment && TEXTS[deployment.action][deployment.status]);
 </script>
 
 <section>
@@ -17,12 +27,10 @@
 		<p role="status">
 			{#if error}
 				<StateLabel state="failed" text={error} />
-			{:else if deployment?.status === 'failed'}
-				<StateLabel state="failed" text="Redeploy failed" />
-			{:else if deployment?.status === 'succeeded'}
-				<StateLabel state="running" text="Redeploy finished" />
+			{:else if text && deployment?.status === 'failed'}
+				<StateLabel state="failed" {text} />
 			{:else}
-				Redeploying...
+				{text}
 			{/if}
 		</p>
 		{#if deployment?.status !== 'running'}

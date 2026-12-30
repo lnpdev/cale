@@ -1,9 +1,15 @@
 import { onMount } from 'svelte';
-import { ApiError, getDeployment, startDeployment, type Deployment } from './api.ts';
+import {
+	ApiError,
+	controlStack,
+	getDeployment,
+	type Deployment,
+	type StackAction
+} from './api.ts';
 
 const REFRESH_INTERVAL = 1000;
 
-/** Starts and follows the deployment of a stack while the calling component is mounted. */
+/** Runs and follows actions on a stack while the calling component is mounted. */
 export function watchDeployment(stack: () => string, onfinish: () => void) {
 	let current = $state.raw<Deployment | null>(null);
 	let error = $state('');
@@ -24,14 +30,14 @@ export function watchDeployment(stack: () => string, onfinish: () => void) {
 		else onfinish();
 	}
 
-	async function start() {
+	async function run(action: StackAction) {
 		if (busy) return;
 		starting = true;
 		error = '';
 		current = null;
 		try {
-			await startDeployment(stack());
-			current = { status: 'running', log: '' };
+			await controlStack(stack(), action);
+			current = { action, status: 'running', log: '' };
 			follow();
 		} catch (cause) {
 			error = cause instanceof ApiError ? cause.message : 'Something went wrong, try again';
@@ -68,7 +74,7 @@ export function watchDeployment(stack: () => string, onfinish: () => void) {
 		get busy() {
 			return busy;
 		},
-		start,
+		run,
 		dismiss() {
 			current = null;
 			error = '';

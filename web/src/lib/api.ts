@@ -44,6 +44,9 @@ export interface Container {
 	ports: Port[];
 }
 
+/** Whether there is something to stop, a container in a restart loop counts. */
+export const isActive = ({ state }: Container) => state !== 'stopped' && state !== 'failed';
+
 export interface Stack {
 	name: string;
 	containers: Container[];
@@ -65,7 +68,14 @@ export interface EnvFile {
 	content: string | null;
 }
 
+export type ContainerAction = 'start' | 'stop' | 'restart' | 'remove';
+
+/** `deploy` applies the compose and .env files. */
+export type StackAction = ContainerAction | 'deploy';
+
+/** An action run on a stack. */
 export interface Deployment {
+	action: StackAction;
 	status: 'running' | 'succeeded' | 'failed';
 	log: string;
 }
@@ -146,13 +156,17 @@ export const saveComposeFile = (
 ) =>
 	send<void>('PUT', `${STACKS}/${encodeURIComponent(stack)}/compose`, { path, content, previous });
 
-/** The last deployment, `null` when there was none since Cale started. */
+/** The last action run on a stack, `null` when there was none since Cale started. */
 export const getDeployment = (stack: string) =>
 	request<Deployment | null>(`${STACKS}/${encodeURIComponent(stack)}/deployment`);
 
-/** Only starts it, follow it with `getDeployment`. */
-export const startDeployment = (stack: string) =>
-	post<void>(`${STACKS}/${encodeURIComponent(stack)}/deployment`);
+/** Only starts the action, follow it with `getDeployment`. */
+export const controlStack = (stack: string, action: StackAction) =>
+	post<void>(`${STACKS}/${encodeURIComponent(stack)}/deployment`, { action });
+
+/** Answers once the action is done, stopping can take a while. */
+export const controlContainer = (id: string, action: ContainerAction) =>
+	post<void>(`/environments/local/containers/${encodeURIComponent(id)}/${action}`);
 
 export const getEnvFile = (stack: string) =>
 	request<EnvFile>(`${STACKS}/${encodeURIComponent(stack)}/env`);

@@ -21,7 +21,7 @@ pub enum ApiError {
     Docker(bollard::errors::Error),
     File(FileError),
     AlreadyDeploying,
-    OwnStack,
+    OwnContainer,
     Internal(anyhow::Error),
 }
 
@@ -79,6 +79,10 @@ impl IntoResponse for ApiError {
                 "too_many_attempts",
                 "Too many attempts, try again in a minute".into(),
             ),
+            // Docker answered, its message tells what went wrong, such as a port already in use.
+            Self::Docker(bollard::errors::Error::DockerResponseServerError { message, .. }) => {
+                (StatusCode::CONFLICT, "docker_error", message.into())
+            }
             Self::Docker(error) => {
                 tracing::warn!("docker request failed: {error}");
                 (
@@ -104,12 +108,12 @@ impl IntoResponse for ApiError {
             Self::AlreadyDeploying => (
                 StatusCode::CONFLICT,
                 "already_deploying",
-                "This stack is already being redeployed".into(),
+                "Another action is already running on this stack".into(),
             ),
-            Self::OwnStack => (
+            Self::OwnContainer => (
                 StatusCode::CONFLICT,
-                "own_stack",
-                "Cale runs in this stack and would stop itself halfway. Run docker compose up -d on the host instead.".into(),
+                "own_container",
+                "Cale itself runs here and would stop halfway. Use docker compose on the host instead.".into(),
             ),
             Self::Internal(error) => {
                 // Details stay in the logs, clients only get a generic message.

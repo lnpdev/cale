@@ -9,18 +9,44 @@ use serde::Deserialize;
 
 use super::{AppState, error::ApiError, extract::JsonBody};
 use crate::{
-    deployments::Deployment,
-    docker::{self, Listing},
+    deployments::{Action, Deployment},
+    docker::{self, ContainerAction, Listing},
     stack_files::{ComposeFile, EnvFile, StackFiles},
 };
 
 /// The Docker host Cale itself runs on, the only environment until agents exist.
 const LOCAL: &str = "local";
 
-pub async fn stacks(Path(environment): Path<String>) -> Result<Json<Listing>, ApiError> {
+pub async fn stacks(
+    State(state): State<AppState>,
+    Path(environment): Path<String>,
+) -> Result<Json<Listing>, ApiError> {
     require_local(&environment)?;
-    let listing = docker::list_stacks().await.map_err(ApiError::Docker)?;
+    let listing = docker::list_stacks(&state.stops)
+        .await
+        .map_err(ApiError::Docker)?;
     Ok(Json(listing))
+}
+
+pub async fn control_container(
+    State(state): State<AppState>,
+    Path((environment, container, action)): Path<(String, String, ContainerAction)>,
+) -> Result<StatusCode, ApiError> {
+    require_local(&environment)?;
+    let id = docker::container_id(&container)
+        .await
+        .map_err(ApiError::Docker)?;
+    if docker::is_own_container(&id) {
+        return Err(ApiError::OwnContainer);
+    }
+
+    docker::control_container(&id, action)
+        .await
+        .map_err(ApiError::Docker)?;
+    if action == ContainerAction::Stop {
+        state.stops.record(&[id]).await;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn compose_files(
@@ -88,18 +114,30 @@ pub async fn deployment(
     Ok(Json(state.deployments.latest(&stack)))
 }
 
-pub async fn deploy(
+#[derive(Deserialize)]
+pub struct ActionBody {
+    action: Action,
+}
+
+/// Only starts the action, `deployment` tells how it goes.
+pub async fn control_stack(
     State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
+    JsonBody(ActionBody { action }): JsonBody<ActionBody>,
 ) -> Result<StatusCode, ApiError> {
     let files = find_files(&environment, &stack).await?;
     if files.runs_cale {
-        return Err(ApiError::OwnStack);
+        return Err(ApiError::OwnContainer);
     }
-    // Gives a clearer error than Compose when the files are not mounted.
-    files.clone().read_compose().await.map_err(ApiError::File)?;
+    if action == Action::Deploy {
+        // Gives a clearer error than Compose when the files are not mounted.
+        files.clone().read_compose().await.map_err(ApiError::File)?;
+    }
 
-    if state.deployments.start(stack, files) {
+    let AppState {
+        deployments, stops, ..
+    } = state;
+    if deployments.start(stack, action, files, stops) {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(ApiError::AlreadyDeploying)

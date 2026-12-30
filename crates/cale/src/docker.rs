@@ -1,9 +1,10 @@
-//! Reads the Docker host this process runs on.
+//! Reads the Docker host this process runs on, and controls its containers.
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
     path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use bollard::{
@@ -12,7 +13,7 @@ use bollard::{
     models::{ContainerSummary, ContainerSummaryStateEnum},
     query_parameters::ListContainersOptionsBuilder,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::stack_files::StackFiles;
 
@@ -69,7 +70,68 @@ struct Port {
     protocol: String,
 }
 
-pub async fn list_stacks() -> Result<Listing, Error> {
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ContainerAction {
+    Start,
+    Stop,
+    Restart,
+    /// Only works on stopped containers, and keeps their volumes.
+    Remove,
+}
+
+/// Containers stopped from Cale, with the time they exited. Many apps exit with an
+/// error code when asked to stop, this tells them apart from crashes.
+#[derive(Clone, Default)]
+pub struct RequestedStops(Arc<Mutex<HashMap<String, String>>>);
+
+impl RequestedStops {
+    /// To call once the containers are stopped.
+    pub async fn record(&self, ids: &[String]) {
+        let Ok(docker) = Docker::connect_with_local_defaults() else {
+            return;
+        };
+        for id in ids {
+            if let Some(time) = exit_time(&docker, id).await {
+                self.lock().insert(id.clone(), time);
+            }
+        }
+    }
+
+    /// The time changes if the container was started again and then crashed.
+    async fn explains_exit(&self, docker: &Docker, id: &str) -> bool {
+        let recorded = self.lock().get(id).cloned();
+        recorded.is_some() && recorded == exit_time(docker, id).await
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, String>> {
+        self.0.lock().expect("requested stops lock poisoned")
+    }
+}
+
+async fn exit_time(docker: &Docker, id: &str) -> Option<String> {
+    let container = docker.inspect_container(id, None).await.ok()?;
+    container.state?.finished_at
+}
+
+/// Returns the full id of a container, given its id or its name.
+pub async fn container_id(container: &str) -> Result<String, Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    let details = docker.inspect_container(container, None).await?;
+    Ok(details.id.unwrap_or_default())
+}
+
+pub async fn control_container(id: &str, action: ContainerAction) -> Result<(), Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    match action {
+        ContainerAction::Start => docker.start_container(id, None).await.map(drop),
+        ContainerAction::Stop => docker.stop_container(id, None).await.map(drop),
+        ContainerAction::Restart => docker.restart_container(id, None).await,
+        ContainerAction::Remove => docker.remove_container(id, None).await,
+    }
+}
+
+pub async fn list_stacks(stops: &RequestedStops) -> Result<Listing, Error> {
     // Connecting fails when the socket is missing, so this is done on each call:
     // Docker can then be started or restarted after Cale.
     let docker = Docker::connect_with_local_defaults()?;
@@ -79,7 +141,10 @@ pub async fn list_stacks() -> Result<Listing, Error> {
     let mut standalone = Vec::new();
     for summary in docker.list_containers(Some(options)).await? {
         let project = label(&summary, PROJECT_LABEL);
-        let container = Container::from(summary);
+        let mut container = Container::from(summary);
+        if container.state == State::Failed && stops.explains_exit(&docker, &container.id).await {
+            container.state = State::Stopped;
+        }
         match project {
             Some(project) => stacks.entry(project).or_default().push(container),
             None => standalone.push(container),
@@ -102,18 +167,31 @@ pub async fn list_stacks() -> Result<Listing, Error> {
     })
 }
 
-/// Returns `None` when no container belongs to this stack.
-pub async fn find_stack_files(stack: &str) -> Result<Option<StackFiles>, Error> {
+/// `all` includes the stopped ones.
+async fn stack_containers(stack: &str, all: bool) -> Result<Vec<ContainerSummary>, Error> {
     let docker = Docker::connect_with_local_defaults()?;
     let filters = HashMap::from([("label", vec![format!("{PROJECT_LABEL}={stack}")])]);
     let options = ListContainersOptionsBuilder::new()
-        .all(true)
+        .all(all)
         .filters(&filters)
         .build();
+    docker.list_containers(Some(options)).await
+}
 
+/// Returns the ids of the containers of a stack that are not stopped.
+pub async fn running_containers(stack: &str) -> Result<Vec<String>, Error> {
+    let containers = stack_containers(stack, false).await?;
+    Ok(containers.into_iter().filter_map(|c| c.id).collect())
+}
+
+/// Returns `None` when no container belongs to this stack.
+pub async fn find_stack_files(stack: &str) -> Result<Option<StackFiles>, Error> {
     // After a partial redeploy, the latest container has the up to date paths.
-    let containers = docker.list_containers(Some(options)).await?;
-    let runs_cale = containers.iter().any(is_own_container);
+    let containers = stack_containers(stack, true).await?;
+    let runs_cale = containers
+        .iter()
+        .filter_map(|c| c.id.as_deref())
+        .any(is_own_container);
     let latest = containers.into_iter().max_by_key(|c| c.created);
 
     Ok(latest.and_then(|container| {
@@ -132,15 +210,12 @@ pub async fn find_stack_files(stack: &str) -> Result<Option<StackFiles>, Error> 
     }))
 }
 
+/// Whether this Cale runs in the container with this full id.
 /// By default, the hostname inside a container is the start of its id.
-fn is_own_container(container: &ContainerSummary) -> bool {
+pub fn is_own_container(id: &str) -> bool {
     let hostname = fs::read_to_string("/etc/hostname").unwrap_or_default();
     let hostname = hostname.trim();
-    hostname.len() == 12
-        && container
-            .id
-            .as_ref()
-            .is_some_and(|id| id.starts_with(hostname))
+    hostname.len() == 12 && id.starts_with(hostname)
 }
 
 impl From<ContainerSummary> for Container {

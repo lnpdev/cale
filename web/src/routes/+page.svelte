@@ -29,7 +29,7 @@
 		{#if standalone.length}
 			<h2>Other containers</h2>
 			<p>Started without a compose file.</p>
-			<ContainerList containers={standalone} />
+			<ContainerList containers={standalone} onchanged={docker.refresh} />
 		{/if}
 	{:else if !docker.problem}
 		<p>Loading stacks...</p>

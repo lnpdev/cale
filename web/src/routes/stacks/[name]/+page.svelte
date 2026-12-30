@@ -1,8 +1,15 @@
 <script lang="ts">
-	import { getComposeFiles, getEnvFile, saveComposeFile, saveEnvFile } from '#lib/api.ts';
+	import {
+		getComposeFiles,
+		getEnvFile,
+		isActive,
+		saveComposeFile,
+		saveEnvFile
+	} from '#lib/api.ts';
 	import ContainerList from '#lib/components/ContainerList.svelte';
 	import DeploymentPanel from '#lib/components/DeploymentPanel.svelte';
 	import FileEditor from '#lib/components/FileEditor.svelte';
+	import PendingRemoval from '#lib/components/PendingRemoval.svelte';
 	import Shell from '#lib/components/Shell.svelte';
 	import { watchDeployment } from '#lib/deployment.svelte.ts';
 	import { watchStacks } from '#lib/stacks.svelte.ts';
@@ -34,8 +41,11 @@
 	function redeploy() {
 		const incomplete = TABS.some(({ id }) => isUnsaved(id));
 		if (incomplete && !confirm('Your unsaved changes will not be applied. Redeploy anyway?')) return;
-		deployment.start();
+		deployment.run('deploy');
 	}
+
+	let removing = $state(false);
+	const locked = $derived(deployment.busy || removing || !containers.length);
 
 	let tab = $state<Tab>('containers');
 	// Files are fetched when their tab is first opened, .env files often hold secrets.
@@ -65,10 +75,28 @@
 	</a>
 	<div class="title">
 		<h1>{name}</h1>
-		<button class="redeploy" onclick={redeploy} disabled={deployment.busy || !containers.length}>
-			Redeploy
-		</button>
+		<div class="actions">
+			{#if containers.some(isActive)}
+				<button onclick={() => deployment.run('stop')} disabled={locked}>Stop</button>
+				<button onclick={() => deployment.run('restart')} disabled={locked}>Restart</button>
+			{:else}
+				<button onclick={() => deployment.run('start')} disabled={locked}>Start</button>
+			{/if}
+			<button onclick={redeploy} disabled={locked}>Redeploy</button>
+			<button class="remove" onclick={() => (removing = true)} disabled={locked}>Remove</button>
+		</div>
 	</div>
+
+	{#if removing}
+		<PendingRemoval
+			text="Removing {name}: its containers and networks. Volumes and files are kept."
+			onundo={() => (removing = false)}
+			onremove={() => {
+				removing = false;
+				deployment.run('remove');
+			}}
+		/>
+	{/if}
 
 	{#if deployment.current || deployment.error}
 		<DeploymentPanel
@@ -88,9 +116,16 @@
 
 	{#if tab === 'containers'}
 		{#if containers.length}
-			<ContainerList {containers} />
+			<ContainerList
+				{containers}
+				onchanged={docker.refresh}
+				disabled={deployment.busy || removing}
+			/>
 		{:else if docker.listing}
-			<p>This stack has no containers. It may have been removed.</p>
+			<p>
+				This stack has no containers left. Run <code>docker compose up -d</code> in its folder to bring
+				it back.
+			</p>
 		{:else if !docker.problem}
 			<p>Loading containers...</p>
 		{/if}
@@ -169,27 +204,34 @@
 		border-bottom: 1px solid var(--color-line);
 	}
 
-	.title {
+	.title,
+	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-3);
+		gap: var(--space-2);
 	}
 
-	.redeploy {
-		flex: none;
+	.title {
+		justify-content: space-between;
+	}
+
+	.actions button {
 		min-height: 2.5rem;
 		padding: 0 1rem;
 		border: 1px solid var(--color-edge);
 		border-radius: var(--radius);
 		background: none;
-		font-weight: 600;
 		cursor: pointer;
 	}
 
-	.redeploy:disabled {
+	.actions button:disabled {
 		opacity: 0.6;
 		cursor: default;
+	}
+
+	.actions .remove {
+		color: var(--color-fault);
 	}
 
 	.tab {
@@ -201,7 +243,7 @@
 		cursor: pointer;
 	}
 
-	.redeploy:hover,
+	.actions button:hover,
 	.tab:hover {
 		background: var(--color-zinc);
 	}
