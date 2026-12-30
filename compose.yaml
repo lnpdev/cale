@@ -1,0 +1,9 @@
+services:
+  cale:
+    build: .
+    image: cale
+    container_name: cale
+    restart: unless-stopped
+    ports:
+      # Localhost only: there is no authentication yet.
+      - "127.0.0.1:4280:4280"

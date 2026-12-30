@@ -1,0 +1,11 @@
+{
+	"name": "cale",
+	"private": true,
+	"scripts": {
+		"dev": "bun run --parallel dev:server dev:web",
+		"dev:server": "cargo run -- server",
+		"dev:web": "cd web && bun install && bun run dev",
+		"build": "bun run build:web && cargo build --release",
+		"build:web": "cd web && bun install --frozen-lockfile && bun run build"
+	}
+}

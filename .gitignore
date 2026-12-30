@@ -1,1 +1,17 @@
+# Build output
 /target
+
+# Dependencies
+node_modules
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Local overrides
+compose.override.yaml
+
+# OS and editors
+.DS_Store
+.idea
