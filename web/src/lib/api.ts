@@ -81,6 +81,27 @@ export interface Deployment {
 	log: string;
 }
 
+/** A past deployment of a stack. */
+export interface HistoryEntry {
+	id: number;
+	action: 'deploy' | 'update';
+	username: string;
+	/** `interrupted` when Cale stopped before the end. */
+	status: Deployment['status'] | 'interrupted';
+	/** Unix times in seconds. */
+	started_at: number;
+	finished_at: number | null;
+}
+
+export interface HistoryDetails extends HistoryEntry {
+	log: string;
+	compose: ComposeFile[];
+	/** Values never leave the server. `variables` is `null` when the file cannot be decrypted. */
+	env: { path: string; variables: string[] | null }[];
+	/** Exact images used, `digest` is `null` when the image was built on the host. */
+	images: { service: string; image: string; image_id: string; digest: string | null }[];
+}
+
 type Fetch = typeof fetch;
 
 /** Throws an `ApiError` unless the server answers with a success. */
@@ -155,7 +176,7 @@ export const getStacks = () => request<StackListing>(STACKS);
 export const createStack = (name: string, compose: string, env: string) =>
 	post<void>(STACKS, { name, compose, env });
 
-/** Drops a removed stack from the list, its files are kept. */
+/** Drops a removed stack from the list with its history, its files are kept. */
 export const forgetStack = (stack: string) =>
 	request<void>(`${STACKS}/${encodeURIComponent(stack)}`, { method: 'DELETE' });
 
@@ -185,6 +206,15 @@ export const getDeployment = (stack: string) =>
 /** Only starts the action, follow it with `getDeployment`. */
 export const controlStack = (stack: string, action: StackAction) =>
 	post<void>(`${STACKS}/${encodeURIComponent(stack)}/deployment`, { action });
+
+/** Newest first. */
+export const getHistory = (stack: string) =>
+	request<HistoryEntry[]>(`${STACKS}/${encodeURIComponent(stack)}/history`);
+
+export const getHistoryDetails = (stack: string, id: string) =>
+	request<HistoryDetails>(
+		`${STACKS}/${encodeURIComponent(stack)}/history/${encodeURIComponent(id)}`
+	);
 
 /** Answers once the action is done, stopping can take a while. */
 export const controlContainer = (id: string, action: ContainerAction) =>

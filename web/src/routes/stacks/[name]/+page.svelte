@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import {
 		ApiError,
 		forgetStack,
@@ -12,6 +13,7 @@
 	import ContainerList from '#lib/components/ContainerList.svelte';
 	import DeploymentPanel from '#lib/components/DeploymentPanel.svelte';
 	import FileEditor from '#lib/components/FileEditor.svelte';
+	import HistoryList from '#lib/components/HistoryList.svelte';
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import PendingRemoval from '#lib/components/PendingRemoval.svelte';
 	import Shell from '#lib/components/Shell.svelte';
@@ -22,7 +24,8 @@
 	const TABS = [
 		{ id: 'containers', label: 'Containers' },
 		{ id: 'compose', label: 'Compose file' },
-		{ id: 'env', label: 'Environment (.env)' }
+		{ id: 'env', label: 'Environment (.env)' },
+		{ id: 'history', label: 'History' }
 	] as const;
 
 	type Tab = (typeof TABS)[number]['id'];
@@ -62,7 +65,10 @@
 		}
 	}
 
-	let tab = $state<Tab>('containers');
+	// The page of a past deployment links back to the history.
+	let tab = $state<Tab>(
+		page.url.searchParams.get('tab') === 'history' ? 'history' : 'containers'
+	);
 	// Files are fetched when their tab is first opened, .env files often hold secrets.
 	let opened = $state<Tab[]>([]);
 
@@ -142,13 +148,17 @@
 		{:else if stack}
 			<p>
 				This stack is not deployed. Deploy it to create its containers, or forget it to take it off the
-				list. Its files are kept either way.
+				list and delete its history. Its files are kept either way.
 			</p>
 		{:else if docker.listing}
 			<p>Cale does not know this stack.</p>
 		{:else if !docker.problem}
 			<p>Loading containers...</p>
 		{/if}
+	{/if}
+
+	{#if tab === 'history'}
+		<HistoryList stack={name} deploying={deployment.busy} />
 	{/if}
 
 	<!-- Hidden rather than removed, to keep unsaved changes when switching tabs. -->

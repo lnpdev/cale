@@ -11,7 +11,7 @@ use bollard::{
     container::LogOutput,
     errors::Error,
     models::{ContainerSummary, ContainerSummaryStateEnum},
-    query_parameters::{ListContainersOptionsBuilder, LogsOptionsBuilder},
+    query_parameters::{InspectImageOptions, ListContainersOptionsBuilder, LogsOptionsBuilder},
 };
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
@@ -225,6 +225,46 @@ async fn stack_containers(stack: &str, all: bool) -> Result<Vec<ContainerSummary
 pub async fn running_containers(stack: &str) -> Result<Vec<String>, Error> {
     let containers = stack_containers(stack, false).await?;
     Ok(containers.into_iter().filter_map(|c| c.id).collect())
+}
+
+/// The exact image used by a service.
+#[derive(Serialize)]
+pub struct UsedImage {
+    pub service: String,
+    /// Name from the compose file, such as "nginx:1-alpine".
+    pub image: String,
+    pub image_id: String,
+    /// Name to pull this exact image again. Missing for images built on the host.
+    pub digest: Option<String>,
+}
+
+pub async fn used_images(stack: &str) -> Result<Vec<UsedImage>, Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    // A service can have several containers, they share the same image.
+    let mut images = BTreeMap::new();
+    for container in stack_containers(stack, true).await? {
+        let service = label(&container, SERVICE_LABEL);
+        let (Some(service), Some(image), Some(image_id)) =
+            (service, container.image, container.image_id)
+        else {
+            continue;
+        };
+        let details = docker
+            .inspect_image(&image_id, None::<InspectImageOptions>)
+            .await;
+        let digest = details
+            .ok()
+            .and_then(|details| details.repo_digests)
+            .and_then(|digests| digests.into_iter().next());
+        let used = UsedImage {
+            service: service.clone(),
+            image,
+            image_id,
+            digest,
+        };
+        images.insert(service, used);
+    }
+    Ok(images.into_values().collect())
 }
 
 /// Returns `None` when no container belongs to this stack.

@@ -25,9 +25,15 @@ pub struct StackFiles {
 }
 
 #[derive(Serialize)]
-pub struct ComposeFile {
-    path: PathBuf,
-    content: String,
+pub struct TextFile {
+    pub path: PathBuf,
+    pub content: String,
+}
+
+/// Content of every file Compose reads for a stack.
+pub struct Snapshot {
+    pub compose: Vec<TextFile>,
+    pub env: Vec<TextFile>,
 }
 
 #[derive(Serialize)]
@@ -115,15 +121,23 @@ impl StackFiles {
         })
     }
 
-    pub async fn read_compose(self) -> Result<Vec<ComposeFile>, FileError> {
+    pub async fn read_compose(self) -> Result<Vec<TextFile>, FileError> {
+        blocking(move || read_all(self.config_files)).await
+    }
+
+    pub async fn snapshot(self) -> Result<Snapshot, FileError> {
         blocking(move || {
-            self.config_files
-                .into_iter()
-                .map(|path| match read_text(&path) {
-                    Ok(content) => Ok(ComposeFile { path, content }),
-                    Err(error) => Err(FileError::Access { path, error }),
-                })
-                .collect()
+            let compose = read_all(self.config_files)?;
+            let env = if self.env_files.is_empty() {
+                let EnvFile { path, content } = read_env(&self.working_dir)?;
+                content
+                    .map(|content| TextFile { path, content })
+                    .into_iter()
+                    .collect()
+            } else {
+                read_all(self.env_files)?
+            };
+            Ok(Snapshot { compose, env })
         })
         .await
     }
@@ -178,6 +192,16 @@ impl StackFiles {
         })
         .await
     }
+}
+
+fn read_all(paths: Vec<PathBuf>) -> Result<Vec<TextFile>, FileError> {
+    paths
+        .into_iter()
+        .map(|path| match read_text(&path) {
+            Ok(content) => Ok(TextFile { path, content }),
+            Err(error) => Err(FileError::Access { path, error }),
+        })
+        .collect()
 }
 
 fn read_env(working_dir: &Path) -> Result<EnvFile, FileError> {

@@ -42,7 +42,7 @@ impl Auth {
 #[derive(Clone, Serialize, FromRow)]
 pub struct User {
     id: i64,
-    username: String,
+    pub username: String,
 }
 
 async fn has_users(db: &SqlitePool) -> sqlx::Result<bool> {

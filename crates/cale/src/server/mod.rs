@@ -1,9 +1,11 @@
 mod api;
 mod auth;
+mod cipher;
 mod db;
 mod environments;
 mod error;
 mod extract;
+mod history;
 mod stacks;
 mod web;
 
@@ -25,10 +27,12 @@ use tower_http::trace::TraceLayer;
 
 use crate::{deployments::Deployments, docker::RequestedStops};
 use auth::Auth;
+use cipher::Cipher;
 
 #[derive(Clone)]
 struct AppState {
     db: SqlitePool,
+    cipher: Arc<Cipher>,
     auth: Arc<Auth>,
     deployments: Deployments,
     stops: RequestedStops,
@@ -44,10 +48,13 @@ pub async fn run(listen: SocketAddr, data_dir: &Path, stacks_dir: &Path) -> anyh
     let mut sigterm = signal(SignalKind::terminate())?;
 
     let db = db::open(data_dir).await?;
+    history::mark_interrupted(&db).await?;
+    let cipher = Arc::new(Cipher::open(data_dir)?);
     let auth = Arc::new(Auth::new().await?);
     let (stop, stopping) = watch::channel(false);
     let app = router(AppState {
         db: db.clone(),
+        cipher,
         auth,
         deployments: Deployments::default(),
         stops: RequestedStops::default(),

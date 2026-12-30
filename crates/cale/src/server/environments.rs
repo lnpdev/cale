@@ -1,7 +1,7 @@
 use std::{io, path::PathBuf};
 
 use axum::{
-    Json,
+    Extension, Json,
     body::Body,
     extract::{Path, Query, State},
     http::StatusCode,
@@ -11,11 +11,11 @@ use bollard::container::LogOutput;
 use futures_util::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 
-use super::{AppState, error::ApiError, extract::JsonBody, stacks};
+use super::{AppState, auth::User, error::ApiError, extract::JsonBody, history, stacks};
 use crate::{
     deployments::{Action, Deployment},
     docker::{self, ContainerAction, Listing, Stack},
-    stack_files::{ComposeFile, EnvFile, FileError, StackFiles},
+    stack_files::{EnvFile, FileError, StackFiles, TextFile},
 };
 
 /// The Docker host Cale itself runs on, the only environment until agents exist.
@@ -96,7 +96,7 @@ fn is_valid_name(name: &str) -> bool {
             .all(|c| is_alphanumeric(c) || c == '-' || c == '_')
 }
 
-/// Drops a removed stack from the list, its files stay where they are.
+/// Drops a removed stack from the list with its history, its files stay where they are.
 pub async fn forget_stack(
     State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
@@ -111,6 +111,7 @@ pub async fn forget_stack(
         ));
     }
     stacks::forget(&state.db, &stack).await?;
+    history::delete(&state.db, &stack).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -173,7 +174,7 @@ pub async fn container_logs(
 pub async fn compose_files(
     State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
-) -> Result<Json<Vec<ComposeFile>>, ApiError> {
+) -> Result<Json<Vec<TextFile>>, ApiError> {
     let files = find_files(&state, &environment, &stack).await?;
     let compose = files.read_compose().await.map_err(ApiError::File)?;
     Ok(Json(compose))
@@ -239,6 +240,25 @@ pub async fn deployment(
     Ok(Json(state.deployments.latest(&stack)))
 }
 
+pub async fn history(
+    State(state): State<AppState>,
+    Path((environment, stack)): Path<(String, String)>,
+) -> Result<Json<Vec<history::Entry>>, ApiError> {
+    require_local(&environment)?;
+    Ok(Json(history::list(&state.db, &stack).await?))
+}
+
+pub async fn history_entry(
+    State(state): State<AppState>,
+    Path((environment, stack, id)): Path<(String, String, i64)>,
+) -> Result<Json<history::Details>, ApiError> {
+    require_local(&environment)?;
+    history::find(&state.db, &state.cipher, &stack, id)
+        .await?
+        .map(Json)
+        .ok_or(ApiError::NotFound)
+}
+
 #[derive(Deserialize)]
 pub struct ActionBody {
     action: Action,
@@ -247,6 +267,7 @@ pub struct ActionBody {
 /// Only starts the action, `deployment` tells how it goes.
 pub async fn control_stack(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Path((environment, stack)): Path<(String, String)>,
     JsonBody(ActionBody { action }): JsonBody<ActionBody>,
 ) -> Result<StatusCode, ApiError> {
@@ -254,19 +275,29 @@ pub async fn control_stack(
     if docker::runs_cale(&stack).await.map_err(ApiError::Docker)? {
         return Err(ApiError::OwnContainer);
     }
-    if matches!(action, Action::Deploy | Action::Update) {
-        // Gives a clearer error than Compose when the files are not mounted.
-        files.clone().read_compose().await.map_err(ApiError::File)?;
-    }
-
-    let AppState {
-        deployments, stops, ..
-    } = state;
-    if deployments.start(stack, action, files, stops) {
-        Ok(StatusCode::NO_CONTENT)
+    // Reading the files first also gives a clearer error than Compose when they are not mounted.
+    let snapshot = if matches!(action, Action::Deploy | Action::Update) {
+        Some(files.clone().snapshot().await.map_err(ApiError::File)?)
     } else {
-        Err(ApiError::AlreadyDeploying)
+        None
+    };
+
+    let running = state
+        .deployments
+        .start(stack.clone(), action, files, state.stops.clone())
+        .ok_or(ApiError::AlreadyDeploying)?;
+    if let Some(snapshot) = snapshot {
+        // In the background, so it is saved even if the browser is closed.
+        tokio::spawn(history::record(
+            state,
+            stack,
+            action,
+            user.username,
+            snapshot,
+            running,
+        ));
     }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn require_local(environment: &str) -> Result<(), ApiError> {

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, BufReader},
     process::Command,
+    task::JoinHandle,
 };
 
 use crate::{
@@ -33,8 +34,9 @@ const KEPT_VARIABLES: [&str; 6] = [
     "DOCKER_CONFIG",
 ];
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
+#[sqlx(rename_all = "lowercase")]
 pub enum Action {
     /// Applies the compose and .env files.
     Deploy,
@@ -50,16 +52,19 @@ pub enum Action {
 #[derive(Clone, Serialize)]
 pub struct Deployment {
     action: Action,
-    status: Status,
-    log: String,
+    pub status: Status,
+    pub log: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, sqlx::Type)]
 #[serde(rename_all = "lowercase")]
-enum Status {
+#[sqlx(rename_all = "lowercase")]
+pub enum Status {
     Running,
     Succeeded,
     Failed,
+    /// Cale stopped before the end, only found in the history.
+    Interrupted,
 }
 
 /// Last deployment of each stack, lost when Cale restarts.
@@ -72,20 +77,21 @@ impl Deployments {
     }
 
     /// Runs in the background, so it goes on when the browser is closed.
-    /// Returns `false` when an action is already running on this stack.
+    /// Returns a handle on its result, or `None` when an action is already running on
+    /// this stack.
     pub fn start(
         &self,
         stack: String,
         action: Action,
         files: StackFiles,
         stops: RequestedStops,
-    ) -> bool {
+    ) -> Option<JoinHandle<Option<Deployment>>> {
         {
             let mut deployments = self.lock();
             if let Some(latest) = deployments.get(&stack)
                 && latest.status == Status::Running
             {
-                return false;
+                return None;
             }
             let deployment = Deployment {
                 action,
@@ -96,7 +102,7 @@ impl Deployments {
         }
 
         let this = self.clone();
-        tokio::spawn(async move {
+        Some(tokio::spawn(async move {
             let result = match action {
                 Action::Deploy => this.deploy(&stack, &files, false).await,
                 Action::Update => this.deploy(&stack, &files, true).await,
@@ -113,11 +119,15 @@ impl Deployments {
                     Status::Failed
                 }
             };
-            if let Some(deployment) = this.lock().get_mut(&stack) {
-                deployment.status = status;
-            }
-        });
-        true
+            this.finish(&stack, status)
+        }))
+    }
+
+    fn finish(&self, stack: &str, status: Status) -> Option<Deployment> {
+        let mut deployments = self.lock();
+        let deployment = deployments.get_mut(stack)?;
+        deployment.status = status;
+        Some(deployment.clone())
     }
 
     async fn deploy(&self, stack: &str, files: &StackFiles, pull: bool) -> io::Result<bool> {

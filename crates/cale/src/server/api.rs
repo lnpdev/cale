@@ -32,6 +32,14 @@ pub fn router(state: AppState) -> Router {
             get(environments::deployment).post(environments::control_stack),
         )
         .route(
+            "/environments/{environment}/stacks/{stack}/history",
+            get(environments::history),
+        )
+        .route(
+            "/environments/{environment}/stacks/{stack}/history/{id}",
+            get(environments::history_entry),
+        )
+        .route(
             "/environments/{environment}/containers/{container}/logs",
             get(environments::container_logs),
         )

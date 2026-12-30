@@ -13,12 +13,13 @@
 		content: string;
 		label: string;
 		yaml: boolean;
-		onchange: (content: string) => void;
+		readonly?: boolean;
+		onchange?: (content: string) => void;
 		/** Ctrl+S or Cmd+S. */
-		onsave: () => void;
+		onsave?: () => void;
 	}
 
-	let { content, label, yaml, onchange, onsave }: Props = $props();
+	let { content, label, yaml, readonly = false, onchange, onsave }: Props = $props();
 
 	let parent: HTMLDivElement;
 
@@ -57,7 +58,7 @@
 							key: 'Mod-s',
 							preventDefault: true,
 							run: () => {
-								onsave();
+								onsave?.();
 								return true;
 							}
 						},
@@ -68,11 +69,12 @@
 					theme,
 					syntaxHighlighting(colors),
 					yaml ? yamlLanguage() : [],
+					EditorState.readOnly.of(readonly),
 					// Without this, saving would silently convert Windows line endings.
 					content.includes('\r\n') ? EditorState.lineSeparator.of('\r\n') : [],
 					EditorView.contentAttributes.of({ 'aria-label': label }),
 					EditorView.updateListener.of((update) => {
-						if (update.docChanged) onchange(update.state.sliceDoc());
+						if (update.docChanged) onchange?.(update.state.sliceDoc());
 					})
 				]
 			})
