@@ -14,8 +14,17 @@ export interface Health {
 	version: string;
 }
 
-async function get<T>(path: string): Promise<T> {
-	const response = await fetch(`/api${path}`);
+export interface User {
+	id: number;
+	username: string;
+}
+
+type Fetch = typeof fetch;
+
+async function request<T>(path: string, init?: RequestInit, fetcher: Fetch = fetch): Promise<T> {
+	const response = await fetcher(`/api${path}`, init).catch(() => {
+		throw new ApiError(0, 'unreachable', 'Cannot reach the server');
+	});
 
 	if (!response.ok) {
 		// The body is not JSON when a proxy in front of Cale fails.
@@ -27,7 +36,30 @@ async function get<T>(path: string): Promise<T> {
 		);
 	}
 
-	return response.json();
+	return response.status === 204 ? (undefined as T) : response.json();
 }
 
-export const getHealth = () => get<Health>('/health');
+function post<T>(path: string, body?: unknown): Promise<T> {
+	return request<T>(path, {
+		method: 'POST',
+		headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+		body: JSON.stringify(body)
+	});
+}
+
+export const getHealth = () => request<Health>('/health');
+
+/** Returns `null` when nobody is logged in. Pass the `fetch` given to `load` functions. */
+export async function getCurrentUser(fetcher?: Fetch): Promise<User | null> {
+	try {
+		return await request<User>('/auth/me', undefined, fetcher);
+	} catch (error) {
+		if (error instanceof ApiError && error.code === 'unauthorized') return null;
+		throw error;
+	}
+}
+
+export const login = (username: string, password: string) =>
+	post<User>('/auth/login', { username, password });
+
+export const logout = () => post<void>('/auth/logout');

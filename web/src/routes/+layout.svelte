@@ -1,4 +1,5 @@
 <script lang="ts">
+	import '@fontsource-variable/atkinson-hyperlegible-next';
 	import '#lib/styles/reset.css';
 	import '#lib/styles/tokens.css';
 	import favicon from '#lib/assets/favicon.svg';
