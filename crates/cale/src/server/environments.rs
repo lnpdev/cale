@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use super::{AppState, auth::User, error::ApiError, extract::JsonBody, history, stacks};
 use crate::{
-    deployments::{Action, Deployment},
+    deployments::{Action, Deployment, Operation, Status},
     docker::{self, ContainerAction, Listing, Stack},
     stack_files::{EnvFile, FileError, StackFiles, TextFile},
 };
@@ -271,6 +271,20 @@ pub async fn control_stack(
     Path((environment, stack)): Path<(String, String)>,
     JsonBody(ActionBody { action }): JsonBody<ActionBody>,
 ) -> Result<StatusCode, ApiError> {
+    let operation = match action {
+        Action::Deploy => Operation::Deploy { pull: false },
+        Action::Update => Operation::Deploy { pull: true },
+        Action::Start => Operation::Start,
+        Action::Stop => Operation::Stop,
+        Action::Restart => Operation::Restart,
+        Action::Remove => Operation::Remove,
+        Action::Rollback | Action::Save => {
+            return Err(ApiError::BadRequest(
+                "To roll back, choose a version in the history".to_owned(),
+            ));
+        }
+    };
+
     let files = find_files(&state, &environment, &stack).await?;
     if docker::runs_cale(&stack).await.map_err(ApiError::Docker)? {
         return Err(ApiError::OwnContainer);
@@ -284,7 +298,7 @@ pub async fn control_stack(
 
     let running = state
         .deployments
-        .start(stack.clone(), action, files, state.stops.clone())
+        .start(stack.clone(), operation, files, state.stops.clone())
         .ok_or(ApiError::AlreadyDeploying)?;
     if let Some(snapshot) = snapshot {
         // In the background, so it is saved even if the browser is closed.
@@ -297,6 +311,47 @@ pub async fn control_stack(
             running,
         ));
     }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Only starts the rollback, `deployment` tells how it goes.
+pub async fn rollback(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+    Path((environment, stack, id)): Path<(String, String, i64)>,
+) -> Result<StatusCode, ApiError> {
+    let files = find_files(&state, &environment, &stack).await?;
+    if docker::runs_cale(&stack).await.map_err(ApiError::Docker)? {
+        return Err(ApiError::OwnContainer);
+    }
+    let latest = state.deployments.latest(&stack);
+    if latest.is_some_and(|deployment| deployment.status == Status::Running) {
+        return Err(ApiError::AlreadyDeploying);
+    }
+
+    let version = history::version(&state, &stack, id).await?;
+    if !files.matches(&version.files) {
+        return Err(ApiError::BadRequest(
+            "This version used files at other paths, it cannot be restored".to_owned(),
+        ));
+    }
+    let current = files.clone().snapshot().await.map_err(ApiError::File)?;
+    history::save_current(&state, &stack, &user.username, &current).await?;
+
+    let restored = version.files.clone();
+    let operation = Operation::Rollback(version);
+    let running = state
+        .deployments
+        .start(stack.clone(), operation, files, state.stops.clone())
+        .ok_or(ApiError::AlreadyDeploying)?;
+    tokio::spawn(history::record(
+        state,
+        stack,
+        Action::Rollback,
+        user.username,
+        restored,
+        running,
+    ));
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -24,16 +24,28 @@ pub struct StackFiles {
     pub env_files: Vec<PathBuf>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct TextFile {
     pub path: PathBuf,
     pub content: String,
 }
 
 /// Content of every file Compose reads for a stack.
+#[derive(Clone)]
 pub struct Snapshot {
     pub compose: Vec<TextFile>,
     pub env: Vec<TextFile>,
+}
+
+impl Snapshot {
+    /// An empty .env file means the same as no file for Compose.
+    pub fn is_same(&self, other: &Self) -> bool {
+        let env = |snapshot: &Self| -> Vec<TextFile> {
+            let files = snapshot.env.iter();
+            files.filter(|f| !f.content.is_empty()).cloned().collect()
+        };
+        self.compose == other.compose && env(self) == env(other)
+    }
 }
 
 #[derive(Serialize)]
@@ -140,6 +152,45 @@ impl StackFiles {
             Ok(Snapshot { compose, env })
         })
         .await
+    }
+
+    /// Whether the snapshot was taken from the files this stack uses now.
+    pub fn matches(&self, snapshot: &Snapshot) -> bool {
+        let env_paths = self.env_paths();
+        snapshot.compose.iter().map(|f| &f.path).eq(&self.config_files)
+            && snapshot.env.iter().all(|f| env_paths.contains(&f.path))
+    }
+
+    /// Puts the files back as they were. The snapshot has to match this stack.
+    pub async fn restore(self, snapshot: Snapshot) -> Result<(), FileError> {
+        blocking(move || {
+            for TextFile { path, content } in snapshot.compose {
+                fs::write(&path, content).map_err(|error| FileError::Access { path, error })?;
+            }
+            for path in self.env_paths() {
+                let saved = snapshot.env.iter().find(|file| file.path == path);
+                let content = saved.map(|file| file.content.as_str());
+                let result = match (content, path.exists()) {
+                    (Some(content), false) => {
+                        create_file(&path, &self.working_dir, content, ENV_MODE)
+                    }
+                    // Emptied rather than deleted when there was no file.
+                    (content, true) => fs::write(&path, content.unwrap_or_default()),
+                    (None, false) => Ok(()),
+                };
+                result.map_err(|error| FileError::Access { path, error })?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    fn env_paths(&self) -> Vec<PathBuf> {
+        if self.env_files.is_empty() {
+            vec![self.working_dir.join(".env")]
+        } else {
+            self.env_files.clone()
+        }
     }
 
     /// `previous` is the content the edit started from.

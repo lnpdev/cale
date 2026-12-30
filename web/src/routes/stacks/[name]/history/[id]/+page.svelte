@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { getHistoryDetails } from '#lib/api.ts';
+	import { goto } from '$app/navigation';
+	import { ApiError, getHistoryDetails, rollBack } from '#lib/api.ts';
 	import CodeEditor from '#lib/components/CodeEditor.svelte';
 	import HistoryStatus from '#lib/components/HistoryStatus.svelte';
 	import PageTitle from '#lib/components/PageTitle.svelte';
@@ -13,6 +14,24 @@
 		href: `/stacks/${encodeURIComponent(data.name)}?tab=history`,
 		label: `History of ${data.name}`
 	});
+
+	let pending = $state(false);
+	let rollbackError = $state('');
+
+	async function restore(id: number, date: string) {
+		if (pending || !confirm(`Roll back ${data.name} to the version of ${date}?`)) return;
+		pending = true;
+		rollbackError = '';
+		try {
+			await rollBack(data.name, id);
+			// The page of the stack shows how it goes.
+			await goto(back.href);
+		} catch (cause) {
+			rollbackError = cause instanceof ApiError ? cause.message : 'Something went wrong, try again';
+		} finally {
+			pending = false;
+		}
+	}
 </script>
 
 <svelte:head>
@@ -24,11 +43,27 @@
 		<PageTitle title="Deployment" {back} />
 		<p>Loading deployment...</p>
 	{:then entry}
-		<PageTitle title={formatDate(entry.started_at)} {back} />
+		{@const date = formatDate(entry.started_at)}
+		<PageTitle title={date} {back}>
+			{#if entry.status === 'succeeded'}
+				<button onclick={() => restore(entry.id, date)} disabled={pending}>
+					Roll back to this version
+				</button>
+			{/if}
+		</PageTitle>
+
+		{#if rollbackError}
+			<p class="error" role="alert">{rollbackError}</p>
+		{/if}
+		{#if entry.status === 'succeeded'}
+			<p class="note">
+				Rolling back restores these files and images, then redeploys. Data in volumes does not change.
+			</p>
+		{/if}
 
 		<dl>
 			<dt>Result</dt>
-			<dd><HistoryStatus status={entry.status} /></dd>
+			<dd><HistoryStatus {entry} /></dd>
 			<dt>Action</dt>
 			<dd>{ACTION_LABELS[entry.action]}</dd>
 			<dt>By</dt>
@@ -152,6 +187,30 @@
 		line-height: 1.6;
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
+	}
+
+	button {
+		min-height: 2.5rem;
+		padding: 0 1rem;
+		border: 0;
+		border-radius: var(--radius);
+		background: var(--color-accent);
+		color: var(--color-on-accent);
+		font-weight: 600;
+		cursor: pointer;
+	}
+
+	button:hover {
+		background: var(--color-accent-hover);
+	}
+
+	button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+
+	.note {
+		margin-bottom: var(--space-3);
 	}
 
 	.error {

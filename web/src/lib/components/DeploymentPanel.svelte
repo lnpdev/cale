@@ -14,6 +14,7 @@
 	const TEXTS = {
 		deploy: { running: 'Deploying...', succeeded: 'Deployed', failed: 'Deploy failed' },
 		update: { running: 'Updating...', succeeded: 'Updated', failed: 'Update failed' },
+		rollback: { running: 'Rolling back...', succeeded: 'Rolled back', failed: 'Rollback failed' },
 		start: { running: 'Starting...', succeeded: 'Started', failed: 'Start failed' },
 		stop: { running: 'Stopping...', succeeded: 'Stopped', failed: 'Stop failed' },
 		restart: { running: 'Restarting...', succeeded: 'Restarted', failed: 'Restart failed' },

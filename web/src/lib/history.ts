@@ -2,7 +2,9 @@ import type { HistoryEntry } from './api.ts';
 
 export const ACTION_LABELS: Record<HistoryEntry['action'], string> = {
 	deploy: 'Deploy',
-	update: 'Pull and redeploy'
+	update: 'Pull and redeploy',
+	rollback: 'Rollback',
+	save: 'Files saved before a rollback'
 };
 
 const dates = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' });

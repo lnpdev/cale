@@ -40,6 +40,10 @@ pub fn router(state: AppState) -> Router {
             get(environments::history_entry),
         )
         .route(
+            "/environments/{environment}/stacks/{stack}/history/{id}/rollback",
+            post(environments::rollback),
+        )
+        .route(
             "/environments/{environment}/containers/{container}/logs",
             get(environments::container_logs),
         )

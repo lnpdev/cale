@@ -56,7 +56,7 @@
 				<a href="/stacks/{encodeURIComponent(stack)}/history/{entry.id}">
 					<span class="date">{formatDate(entry.started_at)}</span>
 					<span>{ACTION_LABELS[entry.action]} by {entry.username}</span>
-					<span><HistoryStatus status={entry.status} /></span>
+					<span><HistoryStatus {entry} /></span>
 					<svg viewBox="0 0 12 12" aria-hidden="true">
 						<path d="M4 1 9 6 4 11" fill="none" stroke="currentColor" stroke-width="2" />
 					</svg>
@@ -64,7 +64,7 @@
 			</li>
 		{/each}
 	</ul>
-	<p>The last 50 deployments made from Cale are kept.</p>
+	<p>Open a deployment to see its files or roll back to it. The last 50 are kept.</p>
 {:else if entries}
 	<p>Nothing yet. Each deployment made from Cale is kept here, with the files it used.</p>
 {:else if !error}

@@ -6,9 +6,9 @@ use serde::Serialize;
 use sqlx::{FromRow, SqlitePool};
 use tokio::task::JoinHandle;
 
-use super::{AppState, cipher::Cipher};
+use super::{AppState, cipher::Cipher, error::ApiError};
 use crate::{
-    deployments::{Action, Deployment, Status},
+    deployments::{Action, Deployment, Status, Version},
     docker::{self, UsedImage},
     stack_files::{Snapshot, TextFile},
 };
@@ -65,7 +65,7 @@ pub async fn record(
     running: JoinHandle<Option<Deployment>>,
 ) {
     let result = async {
-        let id = insert(&state, &stack, action, &username, &files).await?;
+        let id = insert(&state, &stack, action, Status::Running, &username, &files).await?;
         let (status, log) = match running.await {
             Ok(Some(deployment)) => (deployment.status, deployment.log),
             _ => (Status::Failed, String::new()),
@@ -83,10 +83,109 @@ pub async fn record(
     }
 }
 
+/// Keeps the current files of a stack before they are replaced, unless the last
+/// deployment that worked already has them.
+pub async fn save_current(
+    state: &AppState,
+    stack: &str,
+    username: &str,
+    current: &Snapshot,
+) -> anyhow::Result<()> {
+    let latest: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM deployments WHERE stack = ? AND status = ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(stack)
+    .bind(Status::Succeeded)
+    .fetch_optional(&state.db)
+    .await?;
+    if let Some(id) = latest
+        && let Some(saved) = snapshot(&state.db, &state.cipher, id).await?
+        && saved.is_same(current)
+    {
+        return Ok(());
+    }
+
+    let action = Action::Save;
+    insert(state, stack, action, Status::Succeeded, username, current).await?;
+    Ok(())
+}
+
+/// What a deployment that succeeded used, to roll back to it.
+pub async fn version(state: &AppState, stack: &str, id: i64) -> Result<Version, ApiError> {
+    let status: Option<Status> =
+        sqlx::query_scalar("SELECT status FROM deployments WHERE id = ? AND stack = ?")
+            .bind(id)
+            .bind(stack)
+            .fetch_optional(&state.db)
+            .await?;
+    match status {
+        None => return Err(ApiError::NotFound),
+        Some(Status::Succeeded) => {}
+        Some(_) => {
+            return Err(ApiError::BadRequest(
+                "This deployment did not succeed, choose another one".to_owned(),
+            ));
+        }
+    }
+
+    let files = snapshot(&state.db, &state.cipher, id)
+        .await?
+        .ok_or_else(|| {
+            ApiError::BadRequest(
+                "The .env file of this version cannot be decrypted, the key of Cale has changed"
+                    .to_owned(),
+            )
+        })?;
+    let images = images(&state.db, id).await?;
+    Ok(Version { files, images })
+}
+
+/// Returns `None` when a file cannot be decrypted.
+async fn snapshot(db: &SqlitePool, cipher: &Cipher, id: i64) -> sqlx::Result<Option<Snapshot>> {
+    let mut snapshot = Snapshot {
+        compose: Vec::new(),
+        env: Vec::new(),
+    };
+    for (kind, path, content) in files(db, id).await? {
+        let path = PathBuf::from(path);
+        if kind == "env" {
+            let Some(content) = cipher.decrypt(&content) else {
+                return Ok(None);
+            };
+            snapshot.env.push(TextFile { path, content });
+        } else {
+            let content = String::from_utf8_lossy(&content).into_owned();
+            snapshot.compose.push(TextFile { path, content });
+        }
+    }
+    Ok(Some(snapshot))
+}
+
+/// Kind, path and stored content of each file.
+async fn files(db: &SqlitePool, id: i64) -> sqlx::Result<Vec<(String, String, Vec<u8>)>> {
+    sqlx::query_as(
+        "SELECT kind, path, content FROM deployment_files WHERE deployment_id = ? ORDER BY rowid",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await
+}
+
+async fn images(db: &SqlitePool, id: i64) -> sqlx::Result<Vec<UsedImage>> {
+    sqlx::query_as(
+        "SELECT service, image, image_id, digest FROM deployment_images
+         WHERE deployment_id = ? ORDER BY service",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await
+}
+
 async fn insert(
     state: &AppState,
     stack: &str,
     action: Action,
+    status: Status,
     username: &str,
     files: &Snapshot,
 ) -> anyhow::Result<i64> {
@@ -98,7 +197,7 @@ async fn insert(
     .bind(stack)
     .bind(action)
     .bind(username)
-    .bind(Status::Running)
+    .bind(status)
     .fetch_one(&mut *transaction)
     .await?;
 
@@ -206,23 +305,11 @@ pub async fn find(
         .bind(id)
         .fetch_one(db)
         .await?;
-    let files: Vec<(String, String, Vec<u8>)> = sqlx::query_as(
-        "SELECT kind, path, content FROM deployment_files WHERE deployment_id = ? ORDER BY rowid",
-    )
-    .bind(id)
-    .fetch_all(db)
-    .await?;
-    let images: Vec<(String, String, String, Option<String>)> = sqlx::query_as(
-        "SELECT service, image, image_id, digest FROM deployment_images
-         WHERE deployment_id = ? ORDER BY service",
-    )
-    .bind(id)
-    .fetch_all(db)
-    .await?;
+    let images = images(db, id).await?;
 
     let mut compose = Vec::new();
     let mut env = Vec::new();
-    for (kind, path, content) in files {
+    for (kind, path, content) in files(db, id).await? {
         let path = PathBuf::from(path);
         if kind == "env" {
             let variables = cipher.decrypt(&content).map(|text| variable_names(&text));
@@ -232,16 +319,6 @@ pub async fn find(
             compose.push(TextFile { path, content });
         }
     }
-    let images = images
-        .into_iter()
-        .map(|(service, image, image_id, digest)| UsedImage {
-            service,
-            image,
-            image_id,
-            digest,
-        })
-        .collect();
-
     Ok(Some(Details {
         entry,
         log,

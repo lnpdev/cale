@@ -16,8 +16,8 @@ use tokio::{
 };
 
 use crate::{
-    docker::{self, RequestedStops},
-    stack_files::StackFiles,
+    docker::{self, RequestedStops, UsedImage},
+    stack_files::{FileError, Snapshot, StackFiles},
 };
 
 /// Only the end of longer logs is kept, in bytes.
@@ -47,6 +47,40 @@ pub enum Action {
     Restart,
     /// Deletes the containers and networks, never the volumes.
     Remove,
+    /// Restores the files and images of a past deployment, then applies them.
+    Rollback,
+    /// Not run on the stack: files kept in the history before a rollback replaces them.
+    Save,
+}
+
+/// What to do on a stack, with what it needs.
+pub enum Operation {
+    Deploy { pull: bool },
+    Start,
+    Stop,
+    Restart,
+    Remove,
+    Rollback(Version),
+}
+
+/// What a past deployment used.
+pub struct Version {
+    pub files: Snapshot,
+    pub images: Vec<UsedImage>,
+}
+
+impl Operation {
+    fn action(&self) -> Action {
+        match self {
+            Self::Deploy { pull: false } => Action::Deploy,
+            Self::Deploy { pull: true } => Action::Update,
+            Self::Start => Action::Start,
+            Self::Stop => Action::Stop,
+            Self::Restart => Action::Restart,
+            Self::Remove => Action::Remove,
+            Self::Rollback(_) => Action::Rollback,
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -82,7 +116,7 @@ impl Deployments {
     pub fn start(
         &self,
         stack: String,
-        action: Action,
+        operation: Operation,
         files: StackFiles,
         stops: RequestedStops,
     ) -> Option<JoinHandle<Option<Deployment>>> {
@@ -94,7 +128,7 @@ impl Deployments {
                 return None;
             }
             let deployment = Deployment {
-                action,
+                action: operation.action(),
                 status: Status::Running,
                 log: String::new(),
             };
@@ -103,13 +137,13 @@ impl Deployments {
 
         let this = self.clone();
         Some(tokio::spawn(async move {
-            let result = match action {
-                Action::Deploy => this.deploy(&stack, &files, false).await,
-                Action::Update => this.deploy(&stack, &files, true).await,
-                Action::Start => this.compose(&stack, None, &["start"]).await,
-                Action::Stop => this.stop(&stack, &stops).await,
-                Action::Restart => this.compose(&stack, None, &["restart"]).await,
-                Action::Remove => this.compose(&stack, None, &["down"]).await,
+            let result = match operation {
+                Operation::Deploy { pull } => this.deploy(&stack, &files, pull).await,
+                Operation::Start => this.compose(&stack, None, &["start"]).await,
+                Operation::Stop => this.stop(&stack, &stops).await,
+                Operation::Restart => this.compose(&stack, None, &["restart"]).await,
+                Operation::Remove => this.compose(&stack, None, &["down"]).await,
+                Operation::Rollback(version) => this.rollback(&stack, &files, version).await,
             };
             let status = match result {
                 Ok(true) => Status::Succeeded,
@@ -134,7 +168,7 @@ impl Deployments {
         self.log(stack, "Checking the files of the stack\n");
         let check = self.compose(stack, Some(files), &["config", "--quiet"]);
         if !check.await? {
-            self.log(stack, "These files are not valid, nothing was changed\n");
+            self.log(stack, "These files are not valid, containers were not changed\n");
             return Ok(false);
         }
 
@@ -150,6 +184,62 @@ impl Deployments {
         self.log(stack, "Applying changes\n");
         // Never add --yes: it also accepts to recreate volumes, which deletes their data.
         self.compose(stack, Some(files), &["up", "--detach"]).await
+    }
+
+    async fn rollback(
+        &self,
+        stack: &str,
+        files: &StackFiles,
+        version: Version,
+    ) -> io::Result<bool> {
+        // Everything that can be missing is fetched before anything changes.
+        self.log(stack, "Looking for the images of this version\n");
+        let mut tags = Vec::new();
+        for image in version.images {
+            // Names with a digest always mean the same image, Compose handles those.
+            if image.image.contains("sha256:") {
+                continue;
+            }
+            let source = if docker::has_image(&image.image_id).await {
+                image.image_id
+            } else if let Some(digest) = image.digest {
+                let mut pull = docker_command();
+                pull.args(["pull", &digest]);
+                if !self.run(stack, pull).await? {
+                    self.log(stack, "This image could not be pulled, nothing was changed\n");
+                    return Ok(false);
+                }
+                digest
+            } else {
+                let service = image.service;
+                self.log(
+                    stack,
+                    &format!("The image built for {service} was deleted, nothing was changed\n"),
+                );
+                return Ok(false);
+            };
+            tags.push((source, image.image));
+        }
+
+        self.log(stack, "Restoring the files\n");
+        if let Err(error) = files.clone().restore(version.files).await {
+            let reason = match error {
+                FileError::Access { path, error } => format!("{}: {error}", path.display()),
+                FileError::Changed | FileError::Unknown => "the files have changed".to_owned(),
+            };
+            self.log(stack, &format!("Could not restore the files, {reason}\n"));
+            return Ok(false);
+        }
+
+        // Compose then finds the old image under the name used in the files.
+        for (source, name) in tags {
+            let mut tag = docker_command();
+            tag.args(["tag", &source, &name]);
+            if !self.run(stack, tag).await? {
+                return Ok(false);
+            }
+        }
+        self.deploy(stack, files, false).await
     }
 
     async fn stop(&self, stack: &str, stops: &RequestedStops) -> io::Result<bool> {
@@ -168,7 +258,7 @@ impl Deployments {
         files: Option<&StackFiles>,
         args: &[&str],
     ) -> io::Result<bool> {
-        let mut command = Command::new("docker");
+        let mut command = docker_command();
         command
             .args(["compose", "--ansi", "never", "--progress", "plain"])
             .args(["--project-name", stack]);
@@ -180,18 +270,18 @@ impl Deployments {
             for path in &files.env_files {
                 command.arg("--env-file").arg(path);
             }
+            command.env("PWD", &files.working_dir);
         } else {
             // Away from any .env file, which Compose would read.
             command.current_dir("/");
         }
 
-        let variables = KEPT_VARIABLES
-            .into_iter()
-            .filter_map(|name| Some((name, env::var_os(name)?)));
-        command.args(args).env_clear().envs(variables);
-        if let Some(files) = files {
-            command.env("PWD", &files.working_dir);
-        }
+        command.args(args);
+        self.run(stack, command).await
+    }
+
+    /// Adds the output to the log. Returns whether the command succeeded.
+    async fn run(&self, stack: &str, mut command: Command) -> io::Result<bool> {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -227,4 +317,13 @@ impl Deployments {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Deployment>> {
         self.0.lock().expect("deployments lock poisoned")
     }
+}
+
+fn docker_command() -> Command {
+    let variables = KEPT_VARIABLES
+        .into_iter()
+        .filter_map(|name| Some((name, env::var_os(name)?)));
+    let mut command = Command::new("docker");
+    command.env_clear().envs(variables);
+    command
 }

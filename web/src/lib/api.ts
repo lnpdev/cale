@@ -76,7 +76,7 @@ export type StackAction = ContainerAction | 'deploy' | 'update';
 
 /** An action run on a stack. */
 export interface Deployment {
-	action: StackAction;
+	action: StackAction | 'rollback';
 	status: 'running' | 'succeeded' | 'failed';
 	log: string;
 }
@@ -84,7 +84,8 @@ export interface Deployment {
 /** A past deployment of a stack. */
 export interface HistoryEntry {
 	id: number;
-	action: 'deploy' | 'update';
+	/** `save` is not a deployment: files kept before a rollback replaced them. */
+	action: 'deploy' | 'update' | 'rollback' | 'save';
 	username: string;
 	/** `interrupted` when Cale stopped before the end. */
 	status: Deployment['status'] | 'interrupted';
@@ -215,6 +216,10 @@ export const getHistoryDetails = (stack: string, id: string) =>
 	request<HistoryDetails>(
 		`${STACKS}/${encodeURIComponent(stack)}/history/${encodeURIComponent(id)}`
 	);
+
+/** Only starts it, follow it with `getDeployment`. */
+export const rollBack = (stack: string, id: number) =>
+	post<void>(`${STACKS}/${encodeURIComponent(stack)}/history/${id}/rollback`);
 
 /** Answers once the action is done, stopping can take a while. */
 export const controlContainer = (id: string, action: ContainerAction) =>

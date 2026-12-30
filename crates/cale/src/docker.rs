@@ -228,7 +228,7 @@ pub async fn running_containers(stack: &str) -> Result<Vec<String>, Error> {
 }
 
 /// The exact image used by a service.
-#[derive(Serialize)]
+#[derive(Serialize, sqlx::FromRow)]
 pub struct UsedImage {
     pub service: String,
     /// Name from the compose file, such as "nginx:1-alpine".
@@ -236,6 +236,17 @@ pub struct UsedImage {
     pub image_id: String,
     /// Name to pull this exact image again. Missing for images built on the host.
     pub digest: Option<String>,
+}
+
+/// Whether an image is on this host.
+pub async fn has_image(id: &str) -> bool {
+    let Ok(docker) = Docker::connect_with_local_defaults() else {
+        return false;
+    };
+    docker
+        .inspect_image(id, None::<InspectImageOptions>)
+        .await
+        .is_ok()
 }
 
 pub async fn used_images(stack: &str) -> Result<Vec<UsedImage>, Error> {
