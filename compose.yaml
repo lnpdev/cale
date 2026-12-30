@@ -4,8 +4,9 @@ services:
     container_name: cale
     restart: unless-stopped
     ports:
-      # Localhost only: put an HTTPS reverse proxy in front to expose it.
-      - "127.0.0.1:4280:4280"
+      # Only reachable from this machine, unless CALE_BIND is set in a .env file next to
+      # this one. Never expose it to the internet without an HTTPS reverse proxy in front.
+      - "${CALE_BIND:-127.0.0.1}:4280:4280"
     environment:
       CALE_STACKS_DIR: /opt/stacks
     volumes:

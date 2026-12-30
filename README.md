@@ -16,7 +16,17 @@ curl -O https://raw.githubusercontent.com/lnpdev/cale/main/compose.yaml
 docker compose up -d
 ```
 
-Then open http://localhost:4280. Creating an account needs a setup code, printed in the logs when you open the registration page:
+Then open http://localhost:4280.
+
+If Docker runs on another machine, such as a VM, Cale has to accept connections from your network. Create a `.env` file next to `compose.yaml` with the address of the VM, then run `docker compose up -d` again:
+
+```sh
+CALE_BIND=192.168.1.20
+```
+
+Cale is then at `http://192.168.1.20:4280`. This is plain HTTP, so only do it on a network you trust. To reach Cale from the internet, keep the default and put an HTTPS reverse proxy in front.
+
+Creating an account needs a setup code, printed in the logs when you open the registration page:
 
 ```sh
 docker compose logs cale
@@ -37,7 +47,12 @@ docker compose exec cale cale reset-password <username>
 
 Accounts and the deployment history live in the `cale-data` volume. The `.env` files in the history are encrypted with `secret.key`, stored next to the database: back up both. Stacks created from Cale are written to `/opt/stacks` on the host.
 
-To edit and redeploy stacks that live elsewhere, mount their folder in `compose.yaml` too, at the same path inside the container.
+Cale lists every stack already running on the machine. To edit and redeploy those that live outside of `/opt/stacks`, mount their folder in `compose.yaml` too, at the same path inside the container. For stacks in `/home/me/docker`:
+
+```yaml
+    volumes:
+      - /home/me/docker:/home/me/docker
+```
 
 ## Development
 
