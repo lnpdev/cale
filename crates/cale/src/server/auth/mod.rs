@@ -1,6 +1,7 @@
 mod limiter;
 mod password;
 mod session;
+mod setup_code;
 
 use std::net::SocketAddr;
 
@@ -15,32 +16,23 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
 
-use self::limiter::LoginLimiter;
+use self::{limiter::LoginLimiter, setup_code::SetupCode};
 use super::{AppState, error::ApiError, extract::JsonBody};
 
 const MIN_PASSWORD_LENGTH: usize = 12;
 const MAX_USERNAME_LENGTH: usize = 32;
 
 pub struct Auth {
-    /// Hash of the code needed to create the first account, if there was none at startup.
-    setup_code_hash: Option<Vec<u8>>,
+    setup_code: SetupCode,
     /// Checked when the username is unknown, so response times do not reveal valid ones.
     dummy_password_hash: String,
     limiter: LoginLimiter,
 }
 
 impl Auth {
-    pub async fn new(db: &SqlitePool) -> anyhow::Result<Self> {
-        let setup_code_hash = if has_users(db).await? {
-            None
-        } else {
-            let code = session::random_hex::<8>()?;
-            tracing::warn!("no account yet, create one with this setup code: {code}");
-            Some(session::hash_token(&code))
-        };
-
+    pub async fn new() -> anyhow::Result<Self> {
         Ok(Self {
-            setup_code_hash,
+            setup_code: SetupCode::default(),
             dummy_password_hash: password::hash(session::random_hex::<16>()?).await?,
             limiter: LoginLimiter::default(),
         })
@@ -85,23 +77,26 @@ pub async fn setup_status(State(state): State<AppState>) -> Result<Json<SetupSta
     }))
 }
 
+/// Called when the register page opens, the code itself is never sent to the client.
+pub async fn print_setup_code(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+    state.auth.setup_code.print()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Deserialize)]
-pub struct SetupBody {
+pub struct RegisterBody {
     code: String,
     username: String,
     password: String,
 }
 
-pub async fn setup(
+pub async fn register(
     State(state): State<AppState>,
     headers: HeaderMap,
     jar: CookieJar,
-    JsonBody(body): JsonBody<SetupBody>,
+    JsonBody(body): JsonBody<RegisterBody>,
 ) -> Result<(StatusCode, CookieJar, Json<User>), ApiError> {
-    let Some(code_hash) = &state.auth.setup_code_hash else {
-        return Err(ApiError::AlreadySetUp);
-    };
-    if session::hash_token(body.code.trim()) != *code_hash {
+    if !state.auth.setup_code.matches(body.code.trim()) {
         return Err(ApiError::InvalidSetupCode);
     }
 
@@ -110,17 +105,17 @@ pub async fn setup(
     validate_password(&body.password)?;
     let password_hash = password::hash(body.password).await?;
 
-    // The condition is part of the insert, so two concurrent setups cannot both succeed.
     let user: Option<User> = sqlx::query_as(
-        "INSERT INTO users (username, password_hash)
-         SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM users)
+        "INSERT INTO users (username, password_hash) VALUES (?, ?)
+         ON CONFLICT (username) DO NOTHING
          RETURNING id, username",
     )
     .bind(username)
     .bind(password_hash)
     .fetch_optional(&state.db)
     .await?;
-    let user = user.ok_or(ApiError::AlreadySetUp)?;
+    let user = user.ok_or(ApiError::UsernameTaken)?;
+    state.auth.setup_code.clear();
 
     let jar = session::create(&state.db, jar, &headers, user.id).await?;
     Ok((StatusCode::CREATED, jar, Json(user)))

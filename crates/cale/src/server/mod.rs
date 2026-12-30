@@ -29,7 +29,7 @@ pub async fn run(listen: SocketAddr, data_dir: &Path) -> anyhow::Result<()> {
     let mut sigterm = signal(SignalKind::terminate())?;
 
     let db = db::open(data_dir).await?;
-    let auth = Arc::new(Auth::new(&db).await?);
+    let auth = Arc::new(Auth::new().await?);
     let app = router(AppState {
         db: db.clone(),
         auth,

@@ -18,7 +18,9 @@ pub fn router(state: AppState) -> Router {
 
     let public = Router::new()
         .route("/health", get(health))
-        .route("/setup", get(auth::setup_status).post(auth::setup))
+        .route("/setup", get(auth::setup_status))
+        .route("/auth/register", post(auth::register))
+        .route("/auth/register/code", post(auth::print_setup_code))
         .route("/auth/login", post(auth::login));
 
     public

@@ -8,7 +8,7 @@ Cale is a self-hosted web interface to manage Docker containers and Compose stac
 docker compose up -d
 ```
 
-Then open http://localhost:4280. On first start, the setup code needed to create the admin account is in the logs:
+Then open http://localhost:4280. Creating an account needs a setup code, printed in the logs when you open the registration page:
 
 ```sh
 docker compose logs cale

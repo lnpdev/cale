@@ -14,7 +14,7 @@ pub enum ApiError {
     Unauthorized,
     InvalidCredentials,
     InvalidSetupCode,
-    AlreadySetUp,
+    UsernameTaken,
     TooManyAttempts,
     Internal(anyhow::Error),
 }
@@ -63,10 +63,10 @@ impl IntoResponse for ApiError {
                 "invalid_setup_code",
                 "Wrong setup code, check the server logs".into(),
             ),
-            Self::AlreadySetUp => (
+            Self::UsernameTaken => (
                 StatusCode::CONFLICT,
-                "already_set_up",
-                "Cale is already set up".into(),
+                "username_taken",
+                "This username is already taken".into(),
             ),
             Self::TooManyAttempts => (
                 StatusCode::TOO_MANY_REQUESTS,

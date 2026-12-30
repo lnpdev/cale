@@ -59,6 +59,18 @@ export async function getCurrentUser(fetcher?: Fetch): Promise<User | null> {
 	}
 }
 
+/** True until the first account is created. */
+export async function isSetupRequired(fetcher?: Fetch): Promise<boolean> {
+	const { required } = await request<{ required: boolean }>('/setup', undefined, fetcher);
+	return required;
+}
+
+/** Asks the server to print the setup code in its logs. */
+export const printSetupCode = () => post<void>('/auth/register/code');
+
+export const register = (code: string, username: string, password: string) =>
+	post<User>('/auth/register', { code, username, password });
+
 export const login = (username: string, password: string) =>
 	post<User>('/auth/login', { username, password });
 
