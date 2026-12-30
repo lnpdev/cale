@@ -5,5 +5,10 @@ services:
     container_name: cale
     restart: unless-stopped
     ports:
-      # Localhost only: there is no authentication yet.
+      # Localhost only: put an HTTPS reverse proxy in front to expose it.
       - "127.0.0.1:4280:4280"
+    volumes:
+      - cale-data:/data
+
+volumes:
+  cale-data:

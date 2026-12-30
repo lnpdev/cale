@@ -1,13 +1,31 @@
-use axum::{Json, Router, routing::get};
+use axum::{
+    Json, Router, middleware,
+    routing::{get, post},
+};
 use serde::Serialize;
 
-use super::error::ApiError;
+use super::{AppState, auth, error::ApiError};
 
-pub fn router() -> Router {
-    Router::new()
+pub fn router(state: AppState) -> Router {
+    // New routes go here, unless they really have to work without a session.
+    let protected = Router::new()
+        .route("/auth/me", get(auth::me))
+        .route("/auth/logout", post(auth::logout))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_session,
+        ));
+
+    let public = Router::new()
         .route("/health", get(health))
+        .route("/setup", get(auth::setup_status).post(auth::setup))
+        .route("/auth/login", post(auth::login));
+
+    public
+        .merge(protected)
         .fallback(|| async { ApiError::NotFound })
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
+        .with_state(state)
 }
 
 #[derive(Serialize)]

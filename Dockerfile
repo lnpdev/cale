@@ -19,7 +19,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 FROM debian:trixie-slim
 COPY --from=server /usr/local/bin/cale /usr/local/bin/cale
-ENV CALE_LISTEN=0.0.0.0:4280
+ENV CALE_LISTEN=0.0.0.0:4280 CALE_DATA_DIR=/data
+VOLUME /data
 EXPOSE 4280
 ENTRYPOINT ["cale"]
 CMD ["server"]

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use axum::{
     Json,
     http::StatusCode,
@@ -8,6 +10,12 @@ use serde::Serialize;
 pub enum ApiError {
     NotFound,
     MethodNotAllowed,
+    BadRequest(String),
+    Unauthorized,
+    InvalidCredentials,
+    InvalidSetupCode,
+    AlreadySetUp,
+    TooManyAttempts,
     Internal(anyhow::Error),
 }
 
@@ -21,17 +29,49 @@ impl<E: Into<anyhow::Error>> From<E> for ApiError {
 #[derive(Serialize)]
 struct ErrorBody {
     code: &'static str,
-    message: &'static str,
+    message: Cow<'static, str>,
 }
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, code, message) = match self {
-            Self::NotFound => (StatusCode::NOT_FOUND, "not_found", "Resource not found"),
+        let (status, code, message): (_, _, Cow<'static, str>) = match self {
+            Self::NotFound => (
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Resource not found".into(),
+            ),
             Self::MethodNotAllowed => (
                 StatusCode::METHOD_NOT_ALLOWED,
                 "method_not_allowed",
-                "Method not allowed",
+                "Method not allowed".into(),
+            ),
+            Self::BadRequest(message) => {
+                (StatusCode::BAD_REQUEST, "bad_request", message.into())
+            }
+            Self::Unauthorized => (
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "You are not logged in".into(),
+            ),
+            Self::InvalidCredentials => (
+                StatusCode::UNAUTHORIZED,
+                "invalid_credentials",
+                "Wrong username or password".into(),
+            ),
+            Self::InvalidSetupCode => (
+                StatusCode::FORBIDDEN,
+                "invalid_setup_code",
+                "Wrong setup code, check the server logs".into(),
+            ),
+            Self::AlreadySetUp => (
+                StatusCode::CONFLICT,
+                "already_set_up",
+                "Cale is already set up".into(),
+            ),
+            Self::TooManyAttempts => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_attempts",
+                "Too many attempts, try again in a minute".into(),
             ),
             Self::Internal(error) => {
                 // Details stay in the logs, clients only get a generic message.
@@ -39,7 +79,7 @@ impl IntoResponse for ApiError {
                 (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     "internal",
-                    "Internal server error",
+                    "Internal server error".into(),
                 )
             }
         };

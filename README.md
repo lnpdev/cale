@@ -8,7 +8,13 @@ Cale is a self-hosted web interface to manage Docker containers and Compose stac
 docker compose up -d
 ```
 
-Then open http://localhost:4280. There is no authentication yet, so keep it on localhost.
+Then open http://localhost:4280. On first start, the setup code needed to create the admin account is in the logs:
+
+```sh
+docker compose logs cale
+```
+
+All data lives in the `cale-data` volume.
 
 ## Development
 
@@ -27,4 +33,4 @@ bun run build
 ./target/release/cale server
 ```
 
-The frontend is embedded in the binary. Use `--listen` or `CALE_LISTEN` to change the address.
+The frontend is embedded in the binary. Use `--listen` or `CALE_LISTEN` to change the address, and `--data-dir` or `CALE_DATA_DIR` to change where the database is stored (`./data` by default).

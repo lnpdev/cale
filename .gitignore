@@ -1,6 +1,9 @@
 # Build output
 /target
 
+# Local database
+/data
+
 # Dependencies
 node_modules
 
