@@ -7,6 +7,8 @@ use axum::{
 };
 use serde::Serialize;
 
+use crate::stack_files::FileError;
+
 pub enum ApiError {
     NotFound,
     MethodNotAllowed,
@@ -17,6 +19,7 @@ pub enum ApiError {
     UsernameTaken,
     TooManyAttempts,
     Docker(bollard::errors::Error),
+    File(FileError),
     Internal(anyhow::Error),
 }
 
@@ -36,7 +39,7 @@ struct ErrorBody {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code, message): (_, _, Cow<'static, str>) = match self {
-            Self::NotFound => (
+            Self::NotFound | Self::File(FileError::Unknown) => (
                 StatusCode::NOT_FOUND,
                 "not_found",
                 "Resource not found".into(),
@@ -82,6 +85,20 @@ impl IntoResponse for ApiError {
                     "Cannot reach Docker. Check that it is running and that Cale can access its socket.".into(),
                 )
             }
+            Self::File(FileError::Access { path, error }) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "file_unavailable",
+                format!(
+                    "Cannot access {}: {error}. If Cale runs in a container, mount this folder at the same path.",
+                    path.display()
+                )
+                .into(),
+            ),
+            Self::File(FileError::Changed) => (
+                StatusCode::CONFLICT,
+                "file_changed",
+                "This file was changed outside of Cale since you opened it".into(),
+            ),
             Self::Internal(error) => {
                 // Details stay in the logs, clients only get a generic message.
                 tracing::error!("internal error: {error:#}");

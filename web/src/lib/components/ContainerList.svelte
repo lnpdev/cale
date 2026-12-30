@@ -1,87 +1,85 @@
 <script lang="ts">
-	import type { Container } from '#lib/api.ts';
+	import type { Container, Port } from '#lib/api.ts';
 	import StateLabel from './StateLabel.svelte';
 
-	interface Props {
-		title: string;
-		containers: Container[];
-		/** Name of the selected container. */
-		selected: string | undefined;
-		onselect: (name: string) => void;
-	}
+	let { containers }: { containers: Container[] } = $props();
 
-	let { title, containers, selected, onselect }: Props = $props();
-
-	const running = $derived(containers.filter((c) => c.state === 'running').length);
+	const formatPort = ({ private: inside, public: outside, protocol }: Port) =>
+		outside === null ? `${inside}/${protocol} (not published)` : `${outside} to ${inside}/${protocol}`;
 </script>
 
-<section>
-	<h2>
-		{title}
-		{#if running < containers.length}
-			<span>{running} of {containers.length} running</span>
-		{/if}
-	</h2>
-	<ul>
-		{#each containers as container (container.id)}
-			<li>
-				<button
-					aria-pressed={container.name === selected}
-					title={container.name}
-					onclick={() => onselect(container.name)}
-				>
-					<span class="name">{container.service ?? container.name}</span>
-					<StateLabel state={container.state} />
-				</button>
-			</li>
-		{/each}
-	</ul>
-</section>
+<div class="scroll">
+	<table>
+		<thead>
+			<tr>
+				<th>Container</th>
+				<th>State</th>
+				<th>Image</th>
+				<th>Ports</th>
+			</tr>
+		</thead>
+		<tbody>
+			{#each containers as container (container.id)}
+				<tr>
+					<td>
+						<div class="name">{container.service ?? container.name}</div>
+						{#if container.service}
+							<div class="muted">{container.name}</div>
+						{/if}
+					</td>
+					<td>
+						<StateLabel state={container.state} />
+						<div class="muted">{container.status}</div>
+					</td>
+					<td>{container.image}</td>
+					<td>
+						{#each container.ports as port (formatPort(port))}
+							<div>{formatPort(port)}</div>
+						{:else}
+							<span class="muted">None</span>
+						{/each}
+					</td>
+				</tr>
+			{/each}
+		</tbody>
+	</table>
+</div>
 
 <style>
-	h2 {
-		display: flex;
-		justify-content: space-between;
-		gap: var(--space-2);
-		padding: 0 0.625rem var(--space-1);
-		font-size: 1rem;
+	.scroll {
+		overflow-x: auto;
+		border: 1px solid var(--color-line);
+		border-radius: var(--radius);
+	}
+
+	table {
+		width: 100%;
+		min-width: 44rem;
+		border-collapse: collapse;
+		text-align: left;
+	}
+
+	th,
+	td {
+		padding: 0.75rem 1rem;
+		vertical-align: top;
+	}
+
+	th {
+		background: var(--color-zinc);
 		font-weight: 600;
+	}
+
+	td {
+		border-top: 1px solid var(--color-line);
 		overflow-wrap: anywhere;
 	}
 
-	h2 span {
-		flex: none;
-		color: var(--color-muted);
-		font-weight: 400;
-	}
-
-	ul {
-		list-style: none;
-	}
-
-	button {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: var(--space-3);
-		width: 100%;
-		min-height: 2.25rem;
-		padding: 0 0.625rem;
-		border: 0;
-		border-radius: var(--radius);
-		background: none;
-		text-align: left;
-		cursor: pointer;
-	}
-
-	button:hover,
-	button[aria-pressed='true'] {
-		background: var(--color-zinc);
-	}
-
 	.name {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		font-weight: 600;
+	}
+
+	.muted {
+		color: var(--color-muted);
 	}
 </style>

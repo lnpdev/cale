@@ -1,6 +1,9 @@
 //! Reads the Docker host this process runs on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::PathBuf,
+};
 
 use bollard::{
     Docker,
@@ -10,10 +13,13 @@ use bollard::{
 };
 use serde::Serialize;
 
+use crate::stack_files::StackFiles;
+
 // Docker has no notion of stacks, Compose keeps track of them with these labels.
 const PROJECT_LABEL: &str = "com.docker.compose.project";
 const SERVICE_LABEL: &str = "com.docker.compose.service";
 const CONFIG_FILES_LABEL: &str = "com.docker.compose.project.config_files";
+const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
 
 #[derive(Serialize)]
 pub struct Listing {
@@ -92,6 +98,32 @@ pub async fn list_stacks() -> Result<Listing, Error> {
             .collect(),
         standalone: sorted(standalone),
     })
+}
+
+/// Returns `None` when no container belongs to this stack.
+pub async fn find_stack_files(stack: &str) -> Result<Option<StackFiles>, Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    let filters = HashMap::from([("label", vec![format!("{PROJECT_LABEL}={stack}")])]);
+    let options = ListContainersOptionsBuilder::new()
+        .all(true)
+        .filters(&filters)
+        .build();
+
+    // After a partial redeploy, the latest container has the up to date paths.
+    let containers = docker.list_containers(Some(options)).await?;
+    let latest = containers.into_iter().max_by_key(|c| c.created);
+
+    Ok(latest.and_then(|container| {
+        let working_dir = PathBuf::from(label(&container, WORKING_DIR_LABEL)?);
+        let config_files = label(&container, CONFIG_FILES_LABEL)?
+            .split(',')
+            .map(|path| working_dir.join(path))
+            .collect();
+        Some(StackFiles {
+            working_dir,
+            config_files,
+        })
+    }))
 }
 
 impl From<ContainerSummary> for Container {

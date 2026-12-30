@@ -54,6 +54,17 @@ export interface StackListing {
 	standalone: Container[];
 }
 
+export interface ComposeFile {
+	path: string;
+	content: string;
+}
+
+export interface EnvFile {
+	path: string;
+	/** `null` when the stack has no .env file. */
+	content: string | null;
+}
+
 type Fetch = typeof fetch;
 
 async function request<T>(path: string, init?: RequestInit, fetcher: Fetch = fetch): Promise<T> {
@@ -74,13 +85,15 @@ async function request<T>(path: string, init?: RequestInit, fetcher: Fetch = fet
 	return response.status === 204 ? (undefined as T) : response.json();
 }
 
-function post<T>(path: string, body?: unknown): Promise<T> {
+function send<T>(method: 'POST' | 'PUT', path: string, body?: unknown): Promise<T> {
 	return request<T>(path, {
-		method: 'POST',
+		method,
 		headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
 		body: JSON.stringify(body)
 	});
 }
+
+const post = <T>(path: string, body?: unknown) => send<T>('POST', path, body);
 
 export const getHealth = () => request<Health>('/health');
 
@@ -111,5 +124,26 @@ export const login = (username: string, password: string) =>
 
 export const logout = () => post<void>('/auth/logout');
 
-export const getStacks = (environment = 'local') =>
-	request<StackListing>(`/environments/${encodeURIComponent(environment)}/stacks`);
+// The only environment until agents exist.
+const STACKS = '/environments/local/stacks';
+
+export const getStacks = () => request<StackListing>(STACKS);
+
+export const getComposeFiles = (stack: string) =>
+	request<ComposeFile[]>(`${STACKS}/${encodeURIComponent(stack)}/compose`);
+
+/** `previous` is the content the edit started from. Fails if the file changed since. */
+export const saveComposeFile = (
+	stack: string,
+	path: string,
+	content: string,
+	previous: string | null
+) =>
+	send<void>('PUT', `${STACKS}/${encodeURIComponent(stack)}/compose`, { path, content, previous });
+
+export const getEnvFile = (stack: string) =>
+	request<EnvFile>(`${STACKS}/${encodeURIComponent(stack)}/env`);
+
+/** `previous` is the content the edit started from. Fails if the file changed since. */
+export const saveEnvFile = (stack: string, content: string, previous: string | null) =>
+	send<void>('PUT', `${STACKS}/${encodeURIComponent(stack)}/env`, { content, previous });

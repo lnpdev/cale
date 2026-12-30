@@ -1,5 +1,6 @@
 mod docker;
 mod server;
+mod stack_files;
 
 use std::{net::SocketAddr, path::PathBuf};
 

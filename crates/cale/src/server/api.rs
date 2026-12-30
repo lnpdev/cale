@@ -15,6 +15,14 @@ pub fn router(state: AppState) -> Router {
             "/environments/{environment}/stacks",
             get(environments::stacks),
         )
+        .route(
+            "/environments/{environment}/stacks/{stack}/compose",
+            get(environments::compose_files).put(environments::save_compose_file),
+        )
+        .route(
+            "/environments/{environment}/stacks/{stack}/env",
+            get(environments::env_file).put(environments::save_env_file),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,
