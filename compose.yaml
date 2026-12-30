@@ -1,7 +1,6 @@
 services:
   cale:
-    build: .
-    image: cale
+    image: ghcr.io/lnpdev/cale:latest
     container_name: cale
     restart: unless-stopped
     ports:

@@ -2,9 +2,12 @@
 
 Cale is a self-hosted web interface to manage Docker containers and Compose stacks, with a focus on reliable redeployments. Written in Rust and SvelteKit.
 
-## Run
+## Install
+
+Requires Docker with Compose, on an x86-64 Linux machine. In a new `cale` folder:
 
 ```sh
+curl -O https://raw.githubusercontent.com/lnpdev/cale/main/compose.yaml
 docker compose up -d
 ```
 
@@ -12,6 +15,13 @@ Then open http://localhost:4280. Creating an account needs a setup code, printed
 
 ```sh
 docker compose logs cale
+```
+
+To update Cale:
+
+```sh
+docker compose pull
+docker compose up -d
 ```
 
 If you forget your password, get a new one with:
@@ -36,7 +46,18 @@ This starts the Rust server and Vite together. Open the URL printed by Vite, it 
 
 Cale shows the containers of your own machine, so Docker has to be running. `bun run demo:up` starts two small stacks that cover every state (running, unhealthy, restarting, failed, stopped), and `bun run demo:down` removes them.
 
+Pushing a tag such as `v0.1.0` runs the tests, then publishes the Docker image with this version.
+
 ## Build from source
+
+To build the Docker image, then run it with the same `compose.yaml`:
+
+```sh
+docker build -t ghcr.io/lnpdev/cale .
+docker compose up -d
+```
+
+Without Docker:
 
 ```sh
 bun run build
