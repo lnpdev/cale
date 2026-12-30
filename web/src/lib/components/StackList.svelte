@@ -1,9 +1,16 @@
 <script lang="ts">
 	import type { Container, ContainerState, Stack } from '#lib/api.ts';
-	import { link } from '#lib/machine.ts';
+	import { linkTo, type Machine } from '#lib/machine.ts';
+	import MachineTag from './MachineTag.svelte';
 	import StateLabel from './StateLabel.svelte';
 
-	let { stacks }: { stacks: Stack[] } = $props();
+	interface Props {
+		stacks: { stack: Stack; machine: Machine }[];
+		/** Not needed when there is only one machine. */
+		showMachines: boolean;
+	}
+
+	let { stacks, showMachines }: Props = $props();
 
 	// The first state found in a stack gives its shape, so problems come first.
 	const PRIORITY: ContainerState[] = [
@@ -32,16 +39,22 @@
 </script>
 
 <ul>
-	{#each stacks as stack (stack.name)}
+	{#each stacks as { stack, machine } (`${machine.id}/${stack.name}`)}
 		{@const summary = summarize(stack.containers)}
 		<li>
-			<a href={link(`/stacks/${encodeURIComponent(stack.name)}`)}>
+			<a
+				class={{ 'with-machine': showMachines }}
+				href={linkTo(machine.id, `/stacks/${encodeURIComponent(stack.name)}`)}
+			>
 				<span class="stack">
 					<span class="name">{stack.name}</span>
 					<span class="services">
 						{stack.containers.map((c) => c.service ?? c.name).join(', ')}
 					</span>
 				</span>
+				{#if showMachines}
+					<MachineTag name={machine.name} />
+				{/if}
 				<StateLabel state={summary.state} text={summary.text} />
 				<svg viewBox="0 0 12 12" aria-hidden="true">
 					<path d="M4 1 9 6 4 11" fill="none" stroke="currentColor" stroke-width="2" />
@@ -72,6 +85,10 @@
 		text-decoration: none;
 	}
 
+	.with-machine {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 10rem) minmax(0, 16rem) 0.75rem;
+	}
+
 	a:hover {
 		background: var(--color-zinc);
 	}
@@ -98,10 +115,15 @@
 	@media (max-width: 45rem) {
 		a {
 			grid-template-columns: minmax(0, 1fr) 0.75rem;
+			gap: var(--space-2) var(--space-3);
 		}
 
 		svg {
 			grid-area: 1 / 2 / span 2;
+		}
+
+		.with-machine svg {
+			grid-row-end: span 3;
 		}
 	}
 </style>

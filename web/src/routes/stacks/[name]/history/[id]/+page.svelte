@@ -45,7 +45,7 @@
 		<p>Loading deployment...</p>
 	{:then entry}
 		{@const date = formatDate(entry.started_at)}
-		<PageTitle title={date} {back}>
+		<PageTitle title={date} {back} showMachine>
 			{#if entry.status === 'succeeded'}
 				<button onclick={() => restore(entry.id, date)} disabled={pending}>
 					Roll back to this version

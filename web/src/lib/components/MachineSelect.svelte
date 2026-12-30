@@ -1,37 +1,33 @@
-<!-- Switches between machines, hidden when there is only one. -->
+<!-- Filters the list of stacks by machine, hidden when there is only one. -->
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { getAgents, type Agent } from '#lib/api.ts';
-	import { currentMachine, linkTo } from '#lib/machine.ts';
+	import { currentFilter, listLink, type Machine } from '#lib/machine.ts';
 
-	let agents = $state.raw<Agent[]>([]);
-	const current = $derived(currentMachine());
-	const known = $derived(current === 'local' || agents.some(({ id }) => String(id) === current));
+	let { machines }: { machines: Machine[] } = $props();
 
-	onMount(() => {
-		// Only a shortcut, the page itself reports when the server is down.
-		getAgents().then(
-			(latest) => (agents = latest),
-			() => {}
-		);
-	});
+	const ALL = 'all';
+
+	const filter = $derived(currentFilter());
+	const known = $derived(filter === null || machines.some(({ id }) => id === filter));
 
 	async function change(select: HTMLSelectElement) {
-		await goto(linkTo(select.value, '/'));
-		// The page may have asked to stay.
-		select.value = currentMachine();
+		await goto(listLink(select.value === ALL ? null : select.value));
+		select.focus();
 	}
 </script>
 
-{#if agents.length || !known}
-	<select aria-label="Machine" value={current} onchange={(event) => change(event.currentTarget)}>
-		<option value="local">Main machine</option>
-		{#each agents as { id, name, connected } (id)}
-			<option value={String(id)}>{name}{connected ? '' : ' (offline)'}</option>
+{#if machines.length > 1 || (machines.length && !known)}
+	<select
+		aria-label="Filter by machine"
+		value={filter ?? ALL}
+		onchange={(event) => change(event.currentTarget)}
+	>
+		<option value={ALL}>All machines</option>
+		{#each machines as { id, name, connected } (id)}
+			<option value={id}>{name}{connected ? '' : ' (offline)'}</option>
 		{/each}
-		{#if !known}
-			<option value={current}>Unknown machine</option>
+		{#if filter !== null && !known}
+			<option value={filter}>Unknown machine</option>
 		{/if}
 	</select>
 {/if}

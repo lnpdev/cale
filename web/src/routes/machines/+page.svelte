@@ -7,7 +7,7 @@
 	import Shell from '#lib/components/Shell.svelte';
 	import StateLabel from '#lib/components/StateLabel.svelte';
 	import { formatDate } from '#lib/history.ts';
-	import { linkTo } from '#lib/machine.ts';
+	import { listLink, LOCAL } from '#lib/machine.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -106,7 +106,7 @@ volumes:
 </svelte:head>
 
 <Shell username={data.user.username} {problem} onretry={refresh}>
-	<PageTitle title="Machines" back={{ href: '/', label: 'All stacks' }} />
+	<PageTitle title="Machines" />
 
 	{#if removeError}
 		<p class="error" role="alert">{removeError}</p>
@@ -125,12 +125,12 @@ volumes:
 
 	<ul>
 		<li>
-			<a href="/">Main machine</a>
+			<a href={listLink(LOCAL)}>Main machine</a>
 			<span class="muted">Runs this Cale server</span>
 		</li>
 		{#each agents ?? [] as agent (agent.id)}
 			<li>
-				<a href={linkTo(String(agent.id), '/')}>{agent.name}</a>
+				<a href={listLink(String(agent.id))}>{agent.name}</a>
 				<span class="state">
 					{#if agent.connected}
 						<StateLabel state="running" text="Connected" />
@@ -165,7 +165,7 @@ volumes:
 				<p role="status">
 					<StateLabel state="running" text="Connected" />
 				</p>
-				<a href={linkTo(String(added.id), '/')}>See its stacks</a>
+				<a href={listLink(String(added.id))}>See its stacks</a>
 			{:else}
 				<p>
 					On this machine, save this as <code>compose.yaml</code> in a new folder, then run

@@ -8,13 +8,15 @@
 		/** Shown above the page when not empty. */
 		problem: string;
 		onretry: () => void;
+		/** Shown in the header. */
+		filter?: Snippet;
 		children: Snippet;
 	}
 
-	let { username, problem, onretry, children }: Props = $props();
+	let { username, problem, onretry, filter, children }: Props = $props();
 </script>
 
-<Header {username} />
+<Header {username} {filter} />
 
 {#if problem}
 	<div class="problem" role="alert">

@@ -20,7 +20,7 @@
 	import Shell from '#lib/components/Shell.svelte';
 	import UnusedVolumes from '#lib/components/UnusedVolumes.svelte';
 	import { watchDeployment } from '#lib/deployment.svelte.ts';
-	import { link } from '#lib/machine.ts';
+	import { listLink } from '#lib/machine.ts';
 	import { watchStacks } from '#lib/stacks.svelte.ts';
 	import type { PageProps } from './$types';
 
@@ -62,7 +62,7 @@
 		forgetError = '';
 		try {
 			await forgetStack(name);
-			await goto(link('/'));
+			await goto(listLink());
 		} catch (cause) {
 			forgetError = cause instanceof ApiError ? cause.message : 'Something went wrong, try again';
 		}
@@ -99,7 +99,7 @@
 </svelte:head>
 
 <Shell username={data.user.username} problem={docker.problem} onretry={docker.refresh}>
-	<PageTitle title={name} back={{ href: '/', label: 'All stacks' }}>
+	<PageTitle title={name} showMachine>
 		<div class="actions">
 			{#if containers.length}
 				{#if containers.some(isActive)}

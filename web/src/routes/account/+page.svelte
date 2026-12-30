@@ -56,7 +56,7 @@
 </svelte:head>
 
 <Shell username={data.user.username} problem="" onretry={() => {}}>
-	<PageTitle title="Account" back={{ href: '/', label: 'All stacks' }} />
+	<PageTitle title="Account" />
 
 	<form onsubmit={submit}>
 		<h2>Change password</h2>

@@ -19,7 +19,7 @@
 	const back = $derived(
 		stack
 			? { href: `/stacks/${encodeURIComponent(stack.name)}`, label: stack.name }
-			: { href: '/', label: 'All stacks' }
+			: undefined
 	);
 </script>
 
@@ -28,7 +28,7 @@
 </svelte:head>
 
 <Shell username={data.user.username} problem={docker.problem} onretry={docker.refresh}>
-	<PageTitle title={name} {back} />
+	<PageTitle title={name} {back} showMachine />
 
 	{#if container}
 		<ContainerList containers={[container]} onchanged={docker.refresh} logLinks={false} />

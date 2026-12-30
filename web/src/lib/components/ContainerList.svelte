@@ -7,7 +7,7 @@
 		type ContainerAction,
 		type Port
 	} from '#lib/api.ts';
-	import { link } from '#lib/machine.ts';
+	import { currentMachine, linkTo } from '#lib/machine.ts';
 	import PendingRemoval from './PendingRemoval.svelte';
 	import StateLabel from './StateLabel.svelte';
 
@@ -18,9 +18,17 @@
 		/** True while an action runs on the whole stack. */
 		disabled?: boolean;
 		logLinks?: boolean;
+		/** Id of the machine they are on, the one of the page by default. */
+		machine?: string;
 	}
 
-	let { containers, onchanged, disabled = false, logLinks = true }: Props = $props();
+	let {
+		containers,
+		onchanged,
+		disabled = false,
+		logLinks = true,
+		machine = currentMachine()
+	}: Props = $props();
 
 	const LABELS: Record<ContainerAction, string> = {
 		start: 'Start',
@@ -44,7 +52,7 @@
 		busy.push(id);
 		error = '';
 		try {
-			await controlContainer(id, action);
+			await controlContainer(id, action, machine);
 		} catch (cause) {
 			error = `${name}: ${cause instanceof ApiError ? cause.message : 'something went wrong'}`;
 		}
@@ -106,7 +114,7 @@
 					<td class="actions">
 						{#if logLinks}
 							<a
-								href={link(`/containers/${encodeURIComponent(container.name)}`)}
+								href={linkTo(machine, `/containers/${encodeURIComponent(container.name)}`)}
 								aria-label="Logs of {container.name}">Logs</a
 							>
 						{/if}

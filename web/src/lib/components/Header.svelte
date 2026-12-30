@@ -1,11 +1,10 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { logout } from '#lib/api.ts';
-	import { link } from '#lib/machine.ts';
-	import MachineSelect from './MachineSelect.svelte';
 	import Mark from './Mark.svelte';
 
-	let { username }: { username: string } = $props();
+	let { username, filter }: { username: string; filter?: Snippet } = $props();
 
 	async function leave() {
 		await logout();
@@ -14,10 +13,10 @@
 </script>
 
 <header>
-	<a class="home" href={link('/')}><span class="mark"><Mark /></span>Cale</a>
-	<MachineSelect />
-	<a class="page" href={link('/machines')}>Machines</a>
-	<a class="page" href={link('/account')}>{username}</a>
+	<a class="home" href="/"><span class="mark"><Mark /></span>Cale</a>
+	{@render filter?.()}
+	<a class="page" href="/machines">Machines</a>
+	<a class="page" href="/account">{username}</a>
 	<button onclick={leave}>Log out</button>
 </header>
 

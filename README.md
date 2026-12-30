@@ -67,7 +67,7 @@ One Cale can manage the Docker of other machines. Each one runs an agent, from t
 
 1. In Cale, open **Machines** and add one. It gives you a `compose.yaml` with a token.
 2. On the other machine, save it in a new folder and run `docker compose up -d`.
-3. Once it is connected, choose it at the top of the page.
+3. Once it is connected, its stacks show up in the list with the name of the machine. To see only one machine, choose it at the top of the page.
 
 The agent must be able to reach the address in `CALE_SERVER`, so `CALE_BIND` or a reverse proxy has to be set up first. Over the internet, always use HTTPS. The proxy has to forward the `Upgrade` header, with Nginx:
 

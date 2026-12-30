@@ -5,10 +5,14 @@
 	import Field from '#lib/components/Field.svelte';
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import Shell from '#lib/components/Shell.svelte';
-	import { link } from '#lib/machine.ts';
+	import { currentMachine, linkTo } from '#lib/machine.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	/** Id of the machine to create it on, the one the list was filtered by at first. */
+	let machine = $state(currentMachine());
+	const available = $derived(data.machines.some(({ id, connected }) => id === machine && connected));
 
 	let name = $state('');
 	let compose = $state('');
@@ -17,15 +21,17 @@
 	let pending = $state(false);
 	let created = false;
 
-	const ready = $derived(name.trim() !== '' && compose.trim() !== '');
+	const ready = $derived(available && name.trim() !== '' && compose.trim() !== '');
 
 	async function create() {
 		if (!ready || pending) return;
 		const stack = name.trim();
+		// The choice can change while the requests run, they all have to go to the same machine.
+		const target = machine;
 		pending = true;
 		error = '';
 		try {
-			await createStack(stack, compose, env);
+			await createStack(target, stack, compose, env);
 		} catch (cause) {
 			error = cause instanceof ApiError ? cause.message : 'Something went wrong, try again';
 			pending = false;
@@ -34,8 +40,8 @@
 
 		created = true;
 		// If it cannot start, the page of the stack still has a Deploy button.
-		await controlStack(stack, 'deploy').catch(() => {});
-		await goto(link(`/stacks/${encodeURIComponent(stack)}`));
+		await controlStack(stack, 'deploy', target).catch(() => {});
+		await goto(linkTo(target, `/stacks/${encodeURIComponent(stack)}`));
 	}
 
 	function submit(event: SubmitEvent) {
@@ -44,7 +50,7 @@
 	}
 
 	beforeNavigate(({ type, cancel }) => {
-		// The deployment that follows has to start on the same machine.
+		// Leaving now would hide whether the stack was created.
 		if (pending && !created) {
 			cancel();
 			return;
@@ -60,9 +66,23 @@
 </svelte:head>
 
 <Shell username={data.user.username} problem="" onretry={() => {}}>
-	<PageTitle title="New stack" back={{ href: '/', label: 'All stacks' }} />
+	<PageTitle title="New stack" />
 
 	<form onsubmit={submit}>
+		{#if data.machines.length > 1 || !available}
+			<div class="name">
+				<label for="machine">Machine</label>
+				<select id="machine" bind:value={machine} disabled={pending}>
+					{#each data.machines as { id, name, connected } (id)}
+						<option value={id} disabled={!connected}>{name}{connected ? '' : ' (offline)'}</option>
+					{/each}
+				</select>
+				{#if !available}
+					<p class="error">This machine is not available, choose another one.</p>
+				{/if}
+			</div>
+		{/if}
+
 		<div class="name">
 			<Field
 				label="Name"
@@ -115,6 +135,23 @@
 
 	.name {
 		max-width: 24rem;
+	}
+
+	label {
+		display: block;
+		margin-bottom: 0.375rem;
+		font-weight: 500;
+	}
+
+	select {
+		width: 100%;
+		height: 2.75rem;
+		padding: 0 0.75rem;
+		border: 1px solid var(--color-edge);
+		border-radius: var(--radius);
+		background: var(--color-bg);
+		color: inherit;
+		font: inherit;
 	}
 
 	h2 {

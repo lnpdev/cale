@@ -198,7 +198,8 @@ export const logout = () => post<void>('/auth/logout');
 export const changePassword = (current: string, password: string) =>
 	post<void>('/auth/password', { current, password });
 
-export const getAgents = () => request<Agent[]>('/agents');
+/** Pass the `fetch` given to `load` functions. */
+export const getAgents = (fetcher?: Fetch) => request<Agent[]>('/agents', undefined, fetcher);
 
 /** The token is only given here. */
 export const createAgent = (name: string) =>
@@ -207,15 +208,17 @@ export const createAgent = (name: string) =>
 /** Nothing changes on the machine itself. */
 export const removeAgent = (id: number) => request<void>(`/agents/${id}`, { method: 'DELETE' });
 
-// Everything below is about the current machine.
-const environmentPath = () => `/environments/${encodeURIComponent(currentMachine())}`;
-const stacksPath = () => `${environmentPath()}/stacks`;
+// Everything below is about the current machine, unless another one is given.
+const environmentPath = (machine = currentMachine()) =>
+	`/environments/${encodeURIComponent(machine)}`;
+const stacksPath = (machine?: string) => `${environmentPath(machine)}/stacks`;
 
-export const getStacks = () => request<StackListing>(stacksPath());
+export const getStacks = (machine?: string, signal?: AbortSignal) =>
+	request<StackListing>(stacksPath(machine), { signal });
 
 /** Only writes the files, deploy it with `controlStack`. */
-export const createStack = (name: string, compose: string, env: string) =>
-	post<void>(stacksPath(), { name, compose, env });
+export const createStack = (machine: string, name: string, compose: string, env: string) =>
+	post<void>(stacksPath(machine), { name, compose, env });
 
 /** Drops a removed stack from the list with its history, its files are kept. */
 export const forgetStack = (stack: string) =>
@@ -245,8 +248,8 @@ export const getDeployment = (stack: string) =>
 	request<Deployment | null>(`${stacksPath()}/${encodeURIComponent(stack)}/deployment`);
 
 /** Only starts the action, follow it with `getDeployment`. */
-export const controlStack = (stack: string, action: StackAction) =>
-	post<void>(`${stacksPath()}/${encodeURIComponent(stack)}/deployment`, { action });
+export const controlStack = (stack: string, action: StackAction, machine?: string) =>
+	post<void>(`${stacksPath(machine)}/${encodeURIComponent(stack)}/deployment`, { action });
 
 /** Volumes that are not in the files of the stack anymore, nor in a container. */
 export const getUnusedVolumes = (stack: string) =>
@@ -273,8 +276,8 @@ export const rollBack = (stack: string, id: number) =>
 	post<void>(`${stacksPath()}/${encodeURIComponent(stack)}/history/${id}/rollback`);
 
 /** Answers once the action is done, stopping can take a while. */
-export const controlContainer = (id: string, action: ContainerAction) =>
-	post<void>(`${environmentPath()}/containers/${encodeURIComponent(id)}/${action}`);
+export const controlContainer = (id: string, action: ContainerAction, machine?: string) =>
+	post<void>(`${environmentPath(machine)}/containers/${encodeURIComponent(id)}/${action}`);
 
 /** Makes files from the containers of a stack, nothing is written yet. */
 export const generateFiles = (stack: string) =>
