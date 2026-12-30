@@ -25,6 +25,9 @@ enum Command {
         /// Directory holding the database
         #[arg(long, env = "CALE_DATA_DIR", default_value = "data")]
         data_dir: PathBuf,
+        /// Directory where new stacks are created [default: "stacks" in the data directory]
+        #[arg(long, env = "CALE_STACKS_DIR")]
+        stacks_dir: Option<PathBuf>,
     },
     /// Connect this Docker host to a Cale server (not implemented yet)
     Agent,
@@ -41,7 +44,14 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     match cli.command {
-        Command::Server { listen, data_dir } => server::run(listen, &data_dir).await,
+        Command::Server {
+            listen,
+            data_dir,
+            stacks_dir,
+        } => {
+            let stacks_dir = stacks_dir.unwrap_or_else(|| data_dir.join("stacks"));
+            server::run(listen, &data_dir, &stacks_dir).await
+        }
         Command::Agent => anyhow::bail!("agent mode is not implemented yet"),
     }
 }

@@ -1,5 +1,8 @@
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import {
+		ApiError,
+		forgetStack,
 		getComposeFiles,
 		getEnvFile,
 		isActive,
@@ -9,6 +12,7 @@
 	import ContainerList from '#lib/components/ContainerList.svelte';
 	import DeploymentPanel from '#lib/components/DeploymentPanel.svelte';
 	import FileEditor from '#lib/components/FileEditor.svelte';
+	import PageTitle from '#lib/components/PageTitle.svelte';
 	import PendingRemoval from '#lib/components/PendingRemoval.svelte';
 	import Shell from '#lib/components/Shell.svelte';
 	import { watchDeployment } from '#lib/deployment.svelte.ts';
@@ -27,9 +31,8 @@
 
 	const docker = watchStacks();
 	const name = $derived(data.name);
-	const containers = $derived(
-		docker.listing?.stacks.find((stack) => stack.name === name)?.containers ?? []
-	);
+	const stack = $derived(docker.listing?.stacks.find((stack) => stack.name === name));
+	const containers = $derived(stack?.containers ?? []);
 
 	const deployment = watchDeployment(() => name, docker.refresh);
 
@@ -38,14 +41,26 @@
 	const isUnsaved = (id: Tab) =>
 		Object.entries(unsaved).some(([key, changed]) => changed && key.startsWith(id));
 
-	function redeploy() {
+	function deploy(action: 'deploy' | 'update' = 'deploy') {
 		const incomplete = TABS.some(({ id }) => isUnsaved(id));
-		if (incomplete && !confirm('Your unsaved changes will not be applied. Redeploy anyway?')) return;
-		deployment.run('deploy');
+		if (incomplete && !confirm('Your unsaved changes will not be applied. Deploy anyway?')) return;
+		deployment.run(action);
 	}
 
 	let removing = $state(false);
-	const locked = $derived(deployment.busy || removing || !containers.length);
+	const locked = $derived(deployment.busy || removing);
+
+	let forgetError = $state('');
+
+	async function forget() {
+		forgetError = '';
+		try {
+			await forgetStack(name);
+			await goto('/');
+		} catch (cause) {
+			forgetError = cause instanceof ApiError ? cause.message : 'Something went wrong, try again';
+		}
+	}
 
 	let tab = $state<Tab>('containers');
 	// Files are fetched when their tab is first opened, .env files often hold secrets.
@@ -67,25 +82,28 @@
 </svelte:head>
 
 <Shell username={data.user.username} problem={docker.problem} onretry={docker.refresh}>
-	<a href="/">
-		<svg viewBox="0 0 12 12" aria-hidden="true">
-			<path d="M8 1 3 6 8 11" fill="none" stroke="currentColor" stroke-width="2" />
-		</svg>
-		All stacks
-	</a>
-	<div class="title">
-		<h1>{name}</h1>
+	<PageTitle title={name} back={{ href: '/', label: 'All stacks' }}>
 		<div class="actions">
-			{#if containers.some(isActive)}
-				<button onclick={() => deployment.run('stop')} disabled={locked}>Stop</button>
-				<button onclick={() => deployment.run('restart')} disabled={locked}>Restart</button>
-			{:else}
-				<button onclick={() => deployment.run('start')} disabled={locked}>Start</button>
+			{#if containers.length}
+				{#if containers.some(isActive)}
+					<button onclick={() => deployment.run('stop')} disabled={locked}>Stop</button>
+					<button onclick={() => deployment.run('restart')} disabled={locked}>Restart</button>
+				{:else}
+					<button onclick={() => deployment.run('start')} disabled={locked}>Start</button>
+				{/if}
+				<button onclick={() => deploy()} disabled={locked}>Redeploy</button>
+				<button onclick={() => deploy('update')} disabled={locked}>Pull and redeploy</button>
+				<button class="remove" onclick={() => (removing = true)} disabled={locked}>Remove</button>
+			{:else if stack}
+				<button onclick={() => deploy()} disabled={locked}>Deploy</button>
+				<button onclick={forget} disabled={locked}>Forget</button>
 			{/if}
-			<button onclick={redeploy} disabled={locked}>Redeploy</button>
-			<button class="remove" onclick={() => (removing = true)} disabled={locked}>Remove</button>
 		</div>
-	</div>
+	</PageTitle>
+
+	{#if forgetError}
+		<p class="error" role="alert">{forgetError}</p>
+	{/if}
 
 	{#if removing}
 		<PendingRemoval
@@ -121,11 +139,13 @@
 				onchanged={docker.refresh}
 				disabled={deployment.busy || removing}
 			/>
-		{:else if docker.listing}
+		{:else if stack}
 			<p>
-				This stack has no containers left. Run <code>docker compose up -d</code> in its folder to bring
-				it back.
+				This stack is not deployed. Deploy it to create its containers, or forget it to take it off the
+				list. Its files are kept either way.
 			</p>
+		{:else if docker.listing}
+			<p>Cale does not know this stack.</p>
 		{:else if !docker.problem}
 			<p>Loading containers...</p>
 		{/if}
@@ -144,7 +164,7 @@
 						content={file.content}
 						save={(content, previous) => saveComposeFile(name, file.path, content, previous)}
 						reload={() => reloadCompose(file.path)}
-						ondeploy={redeploy}
+						ondeploy={() => deploy()}
 						deploying={deployment.busy}
 						onchanged={(changed) => (unsaved[`compose ${file.path}`] = changed)}
 					/>
@@ -165,7 +185,7 @@
 					content={file.content}
 					save={(content, previous) => saveEnvFile(name, content, previous)}
 					reload={async () => (await getEnvFile(name)).content}
-					ondeploy={redeploy}
+					ondeploy={() => deploy()}
 					deploying={deployment.busy}
 					onchanged={(changed) => (unsaved.env = changed)}
 				/>
@@ -177,26 +197,6 @@
 </Shell>
 
 <style>
-	a {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.375rem;
-		margin-bottom: var(--space-2);
-		color: var(--color-accent);
-	}
-
-	svg {
-		width: 0.75rem;
-	}
-
-	h1 {
-		font-size: 2rem;
-		font-weight: 600;
-		line-height: 1.15;
-		letter-spacing: -0.02em;
-		overflow-wrap: anywhere;
-	}
-
 	.tabs {
 		display: flex;
 		flex-wrap: wrap;
@@ -204,16 +204,10 @@
 		border-bottom: 1px solid var(--color-line);
 	}
 
-	.title,
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: center;
 		gap: var(--space-2);
-	}
-
-	.title {
-		justify-content: space-between;
 	}
 
 	.actions button {

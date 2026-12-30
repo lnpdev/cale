@@ -1,6 +1,6 @@
 use axum::{
     Json, Router, middleware,
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde::Serialize;
 
@@ -13,7 +13,11 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/logout", post(auth::logout))
         .route(
             "/environments/{environment}/stacks",
-            get(environments::stacks),
+            get(environments::stacks).post(environments::create_stack),
+        )
+        .route(
+            "/environments/{environment}/stacks/{stack}",
+            delete(environments::forget_stack),
         )
         .route(
             "/environments/{environment}/stacks/{stack}/compose",
@@ -26,6 +30,10 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/environments/{environment}/stacks/{stack}/deployment",
             get(environments::deployment).post(environments::control_stack),
+        )
+        .route(
+            "/environments/{environment}/containers/{container}/logs",
+            get(environments::container_logs),
         )
         .route(
             "/environments/{environment}/containers/{container}/{action}",

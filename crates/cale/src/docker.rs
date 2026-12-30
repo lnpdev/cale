@@ -3,16 +3,17 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
-    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
 };
 
 use bollard::{
     Docker,
+    container::LogOutput,
     errors::Error,
     models::{ContainerSummary, ContainerSummaryStateEnum},
-    query_parameters::ListContainersOptionsBuilder,
+    query_parameters::{ListContainersOptionsBuilder, LogsOptionsBuilder},
 };
+use futures_util::Stream;
 use serde::{Deserialize, Serialize};
 
 use crate::stack_files::StackFiles;
@@ -26,15 +27,27 @@ const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
 
 #[derive(Serialize)]
 pub struct Listing {
-    stacks: Vec<Stack>,
+    pub stacks: Vec<Stack>,
     /// Containers started without Compose.
     standalone: Vec<Container>,
 }
 
 #[derive(Serialize)]
-struct Stack {
-    name: String,
+pub struct Stack {
+    pub name: String,
     containers: Vec<Container>,
+    #[serde(skip)]
+    pub files: Option<StackFiles>,
+}
+
+impl Stack {
+    pub fn without_containers(name: String) -> Self {
+        Self {
+            name,
+            containers: Vec::new(),
+            files: None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -131,40 +144,70 @@ pub async fn control_container(id: &str, action: ContainerAction) -> Result<(), 
     }
 }
 
+/// Follows the logs of a container until it stops. Each line starts with its time.
+/// `since` is a Unix time in seconds, 0 for no limit.
+pub fn container_logs(
+    id: &str,
+    since: i32,
+) -> Result<impl Stream<Item = Result<LogOutput, Error>> + use<>, Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    let options = LogsOptionsBuilder::new()
+        .follow(true)
+        .stdout(true)
+        .stderr(true)
+        .timestamps(true)
+        .since(since)
+        .tail("1000")
+        .build();
+    Ok(docker.logs(id, Some(options)))
+}
+
 pub async fn list_stacks(stops: &RequestedStops) -> Result<Listing, Error> {
     // Connecting fails when the socket is missing, so this is done on each call:
     // Docker can then be started or restarted after Cale.
     let docker = Docker::connect_with_local_defaults()?;
     let options = ListContainersOptionsBuilder::new().all(true).build();
 
-    let mut stacks: BTreeMap<String, Vec<Container>> = BTreeMap::new();
+    let mut stacks: BTreeMap<String, Stack> = BTreeMap::new();
     let mut standalone = Vec::new();
     for summary in docker.list_containers(Some(options)).await? {
         let project = label(&summary, PROJECT_LABEL);
+        let files = stack_files(&summary);
         let mut container = Container::from(summary);
         if container.state == State::Failed && stops.explains_exit(&docker, &container.id).await {
             container.state = State::Stopped;
         }
-        match project {
-            Some(project) => stacks.entry(project).or_default().push(container),
-            None => standalone.push(container),
+        let Some(project) = project else {
+            standalone.push(container);
+            continue;
+        };
+        let stack = stacks
+            .entry(project.clone())
+            .or_insert_with(|| Stack::without_containers(project));
+        stack.containers.push(container);
+        // Docker lists the newest containers first, their paths are the up to date ones.
+        if stack.files.is_none() {
+            stack.files = files;
         }
     }
 
-    let sorted = |mut containers: Vec<Container>| {
-        containers.sort_by(|a, b| a.name.cmp(&b.name));
-        containers
-    };
+    let by_name = |a: &Container, b: &Container| a.name.cmp(&b.name);
+    standalone.sort_by(by_name);
+    for stack in stacks.values_mut() {
+        stack.containers.sort_by(by_name);
+    }
     Ok(Listing {
-        stacks: stacks
-            .into_iter()
-            .map(|(name, containers)| Stack {
-                name,
-                containers: sorted(containers),
-            })
-            .collect(),
-        standalone: sorted(standalone),
+        stacks: stacks.into_values().collect(),
+        standalone,
     })
+}
+
+fn stack_files(container: &ContainerSummary) -> Option<StackFiles> {
+    Some(StackFiles::new(
+        &label(container, WORKING_DIR_LABEL)?,
+        &label(container, CONFIG_FILES_LABEL)?,
+        &label(container, ENV_FILES_LABEL).unwrap_or_default(),
+    ))
 }
 
 /// `all` includes the stopped ones.
@@ -188,26 +231,14 @@ pub async fn running_containers(stack: &str) -> Result<Vec<String>, Error> {
 pub async fn find_stack_files(stack: &str) -> Result<Option<StackFiles>, Error> {
     // After a partial redeploy, the latest container has the up to date paths.
     let containers = stack_containers(stack, true).await?;
-    let runs_cale = containers
-        .iter()
-        .filter_map(|c| c.id.as_deref())
-        .any(is_own_container);
-    let latest = containers.into_iter().max_by_key(|c| c.created);
+    let latest = containers.iter().max_by_key(|c| c.created);
+    Ok(latest.and_then(stack_files))
+}
 
-    Ok(latest.and_then(|container| {
-        let working_dir = PathBuf::from(label(&container, WORKING_DIR_LABEL)?);
-        let paths = |list: String| list.split(',').map(|path| working_dir.join(path)).collect();
-        let config_files = paths(label(&container, CONFIG_FILES_LABEL)?);
-        let env_files = label(&container, ENV_FILES_LABEL)
-            .map(paths)
-            .unwrap_or_default();
-        Some(StackFiles {
-            working_dir,
-            config_files,
-            env_files,
-            runs_cale,
-        })
-    }))
+/// Whether this Cale runs in a container of the stack.
+pub async fn runs_cale(stack: &str) -> Result<bool, Error> {
+    let running = running_containers(stack).await?;
+    Ok(running.iter().any(|id| is_own_container(id)))
 }
 
 /// Whether this Cale runs in the container with this full id.

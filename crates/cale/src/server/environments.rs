@@ -1,31 +1,117 @@
-use std::path::PathBuf;
+use std::{io, path::PathBuf};
 
 use axum::{
     Json,
-    extract::{Path, State},
+    body::Body,
+    extract::{Path, Query, State},
     http::StatusCode,
+    response::IntoResponse,
 };
+use bollard::container::LogOutput;
+use futures_util::{StreamExt, TryStreamExt};
 use serde::Deserialize;
 
-use super::{AppState, error::ApiError, extract::JsonBody};
+use super::{AppState, error::ApiError, extract::JsonBody, stacks};
 use crate::{
     deployments::{Action, Deployment},
-    docker::{self, ContainerAction, Listing},
-    stack_files::{ComposeFile, EnvFile, StackFiles},
+    docker::{self, ContainerAction, Listing, Stack},
+    stack_files::{ComposeFile, EnvFile, FileError, StackFiles},
 };
 
 /// The Docker host Cale itself runs on, the only environment until agents exist.
 const LOCAL: &str = "local";
 
+/// Lists the stacks that have containers, and the ones Cale remembers.
 pub async fn stacks(
     State(state): State<AppState>,
     Path(environment): Path<String>,
 ) -> Result<Json<Listing>, ApiError> {
     require_local(&environment)?;
-    let listing = docker::list_stacks(&state.stops)
+    let mut listing = docker::list_stacks(&state.stops)
         .await
         .map_err(ApiError::Docker)?;
+
+    let mut remembered = stacks::all(&state.db).await?;
+    for stack in &listing.stacks {
+        let known = remembered.remove(&stack.name);
+        if let Some(files) = &stack.files
+            && known.as_ref() != Some(files)
+        {
+            stacks::remember(&state.db, &stack.name, files).await?;
+        }
+    }
+
+    let removed = remembered.into_keys().map(Stack::without_containers);
+    listing.stacks.extend(removed);
+    listing.stacks.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(Json(listing))
+}
+
+#[derive(Deserialize)]
+pub struct NewStack {
+    name: String,
+    compose: String,
+    env: Option<String>,
+}
+
+/// Only writes the files, the stack still has to be deployed.
+pub async fn create_stack(
+    State(state): State<AppState>,
+    Path(environment): Path<String>,
+    JsonBody(body): JsonBody<NewStack>,
+) -> Result<StatusCode, ApiError> {
+    require_local(&environment)?;
+    if !is_valid_name(&body.name) {
+        return Err(ApiError::BadRequest(
+            "Use only lowercase letters, digits, dashes and underscores, and start with a letter or a digit"
+                .to_owned(),
+        ));
+    }
+    match find_files(&state, &environment, &body.name).await {
+        Ok(_) => return Err(ApiError::StackExists),
+        Err(ApiError::NotFound) => {}
+        Err(error) => return Err(error),
+    }
+
+    let env = body.env.filter(|env| !env.trim().is_empty());
+    let files = StackFiles::create(&state.stacks_dir, &body.name, body.compose, env)
+        .await
+        .map_err(|error| match error {
+            FileError::Access { error, .. } if error.kind() == io::ErrorKind::AlreadyExists => {
+                ApiError::StackExists
+            }
+            error => ApiError::File(error),
+        })?;
+    stacks::remember(&state.db, &body.name, &files).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Same rule as Compose for project names. It also keeps the folder inside the stacks one.
+fn is_valid_name(name: &str) -> bool {
+    let is_alphanumeric = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    name.len() <= 64
+        && name.starts_with(is_alphanumeric)
+        && name
+            .chars()
+            .all(|c| is_alphanumeric(c) || c == '-' || c == '_')
+}
+
+/// Drops a removed stack from the list, its files stay where they are.
+pub async fn forget_stack(
+    State(state): State<AppState>,
+    Path((environment, stack)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    require_local(&environment)?;
+    let files = docker::find_stack_files(&stack)
+        .await
+        .map_err(ApiError::Docker)?;
+    if files.is_some() {
+        return Err(ApiError::BadRequest(
+            "This stack still has containers, remove it first".to_owned(),
+        ));
+    }
+    stacks::forget(&state.db, &stack).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn control_container(
@@ -49,10 +135,46 @@ pub async fn control_container(
     Ok(StatusCode::NO_CONTENT)
 }
 
+#[derive(Deserialize)]
+pub struct LogsQuery {
+    /// Unix time in seconds, 0 for no limit.
+    #[serde(default)]
+    since: i32,
+}
+
+/// Plain text that goes on until the container stops or the client leaves.
+pub async fn container_logs(
+    State(state): State<AppState>,
+    Path((environment, container)): Path<(String, String)>,
+    Query(query): Query<LogsQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    require_local(&environment)?;
+    // Reports a missing container as an error, before the response starts.
+    let id = docker::container_id(&container)
+        .await
+        .map_err(ApiError::Docker)?;
+
+    let mut stopping = state.stopping;
+    let logs = docker::container_logs(&id, query.since)
+        .map_err(ApiError::Docker)?
+        .map_ok(LogOutput::into_bytes)
+        .take_until(async move {
+            let _ = stopping.wait_for(|stopping| *stopping).await;
+        });
+    let headers = [
+        ("content-type", "text/plain; charset=utf-8"),
+        ("cache-control", "no-store"),
+        // Nginx would otherwise hold the lines back.
+        ("x-accel-buffering", "no"),
+    ];
+    Ok((headers, Body::from_stream(logs)))
+}
+
 pub async fn compose_files(
+    State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
 ) -> Result<Json<Vec<ComposeFile>>, ApiError> {
-    let files = find_files(&environment, &stack).await?;
+    let files = find_files(&state, &environment, &stack).await?;
     let compose = files.read_compose().await.map_err(ApiError::File)?;
     Ok(Json(compose))
 }
@@ -67,10 +189,11 @@ pub struct ComposeBody {
 }
 
 pub async fn save_compose_file(
+    State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
     JsonBody(body): JsonBody<ComposeBody>,
 ) -> Result<StatusCode, ApiError> {
-    let files = find_files(&environment, &stack).await?;
+    let files = find_files(&state, &environment, &stack).await?;
     files
         .write_compose(body.path, body.content, body.previous)
         .await
@@ -79,9 +202,10 @@ pub async fn save_compose_file(
 }
 
 pub async fn env_file(
+    State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
 ) -> Result<Json<EnvFile>, ApiError> {
-    let files = find_files(&environment, &stack).await?;
+    let files = find_files(&state, &environment, &stack).await?;
     let env = files.read_env().await.map_err(ApiError::File)?;
     Ok(Json(env))
 }
@@ -94,10 +218,11 @@ pub struct EnvBody {
 }
 
 pub async fn save_env_file(
+    State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
     JsonBody(body): JsonBody<EnvBody>,
 ) -> Result<StatusCode, ApiError> {
-    let files = find_files(&environment, &stack).await?;
+    let files = find_files(&state, &environment, &stack).await?;
     files
         .write_env(body.content, body.previous)
         .await
@@ -125,11 +250,11 @@ pub async fn control_stack(
     Path((environment, stack)): Path<(String, String)>,
     JsonBody(ActionBody { action }): JsonBody<ActionBody>,
 ) -> Result<StatusCode, ApiError> {
-    let files = find_files(&environment, &stack).await?;
-    if files.runs_cale {
+    let files = find_files(&state, &environment, &stack).await?;
+    if docker::runs_cale(&stack).await.map_err(ApiError::Docker)? {
         return Err(ApiError::OwnContainer);
     }
-    if action == Action::Deploy {
+    if matches!(action, Action::Deploy | Action::Update) {
         // Gives a clearer error than Compose when the files are not mounted.
         files.clone().read_compose().await.map_err(ApiError::File)?;
     }
@@ -152,10 +277,20 @@ fn require_local(environment: &str) -> Result<(), ApiError> {
     }
 }
 
-async fn find_files(environment: &str, stack: &str) -> Result<StackFiles, ApiError> {
+/// Asks Docker first, then falls back on what Cale remembers of a removed stack.
+async fn find_files(
+    state: &AppState,
+    environment: &str,
+    stack: &str,
+) -> Result<StackFiles, ApiError> {
     require_local(environment)?;
-    docker::find_stack_files(stack)
+    let files = docker::find_stack_files(stack)
         .await
-        .map_err(ApiError::Docker)?
-        .ok_or(ApiError::NotFound)
+        .map_err(ApiError::Docker)?;
+    match files {
+        Some(files) => Ok(files),
+        None => stacks::find(&state.db, stack)
+            .await?
+            .ok_or(ApiError::NotFound),
+    }
 }

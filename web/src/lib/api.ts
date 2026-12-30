@@ -49,6 +49,7 @@ export const isActive = ({ state }: Container) => state !== 'stopped' && state !
 
 export interface Stack {
 	name: string;
+	/** Empty when the stack is not deployed. */
 	containers: Container[];
 }
 
@@ -70,8 +71,8 @@ export interface EnvFile {
 
 export type ContainerAction = 'start' | 'stop' | 'restart' | 'remove';
 
-/** `deploy` applies the compose and .env files. */
-export type StackAction = ContainerAction | 'deploy';
+/** `deploy` applies the compose and .env files, `update` pulls the images first. */
+export type StackAction = ContainerAction | 'deploy' | 'update';
 
 /** An action run on a stack. */
 export interface Deployment {
@@ -82,7 +83,8 @@ export interface Deployment {
 
 type Fetch = typeof fetch;
 
-async function request<T>(path: string, init?: RequestInit, fetcher: Fetch = fetch): Promise<T> {
+/** Throws an `ApiError` unless the server answers with a success. */
+async function fetchApi(path: string, init?: RequestInit, fetcher: Fetch = fetch) {
 	const response = await fetcher(`/api${path}`, init).catch(() => {
 		throw new ApiError(0, 'unreachable', 'Cannot reach the server');
 	});
@@ -97,6 +99,11 @@ async function request<T>(path: string, init?: RequestInit, fetcher: Fetch = fet
 		);
 	}
 
+	return response;
+}
+
+async function request<T>(path: string, init?: RequestInit, fetcher?: Fetch): Promise<T> {
+	const response = await fetchApi(path, init, fetcher);
 	return response.status === 204 ? (undefined as T) : response.json();
 }
 
@@ -143,6 +150,21 @@ export const logout = () => post<void>('/auth/logout');
 const STACKS = '/environments/local/stacks';
 
 export const getStacks = () => request<StackListing>(STACKS);
+
+/** Only writes the files, deploy it with `controlStack`. */
+export const createStack = (name: string, compose: string, env: string) =>
+	post<void>(STACKS, { name, compose, env });
+
+/** Drops a removed stack from the list, its files are kept. */
+export const forgetStack = (stack: string) =>
+	request<void>(`${STACKS}/${encodeURIComponent(stack)}`, { method: 'DELETE' });
+
+/** Follows the logs of a container. `since` is a Unix time in seconds, 0 for no limit. */
+export async function openLogs(container: string, since: number, signal: AbortSignal) {
+	const path = `/environments/local/containers/${encodeURIComponent(container)}/logs?since=${since}`;
+	const response = await fetchApi(path, { signal });
+	return response.body;
+}
 
 export const getComposeFiles = (stack: string) =>
 	request<ComposeFile[]>(`${STACKS}/${encodeURIComponent(stack)}/compose`);

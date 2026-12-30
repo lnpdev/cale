@@ -15,7 +15,10 @@
 </svelte:head>
 
 <Shell username={data.user.username} problem={docker.problem} onretry={docker.refresh}>
-	<h1>Stacks</h1>
+	<div class="title">
+		<h1>Stacks</h1>
+		<a href="/new-stack">New stack</a>
+	</div>
 
 	{#if docker.listing}
 		{@const { stacks, standalone } = docker.listing}
@@ -23,7 +26,10 @@
 			<p>Open a stack to see its containers and edit its files.</p>
 			<StackList {stacks} />
 		{:else}
-			<p>No stacks yet. Start one with <code>docker compose up -d</code> and it shows up here.</p>
+			<p>
+				No stacks yet. Create one here, or start one with <code>docker compose up -d</code> and it shows
+				up.
+			</p>
 		{/if}
 
 		{#if standalone.length}
@@ -37,6 +43,26 @@
 </Shell>
 
 <style>
+	.title {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+
+	a {
+		padding: 0.5rem 1rem;
+		border-radius: var(--radius);
+		background: var(--color-accent);
+		color: var(--color-on-accent);
+		font-weight: 600;
+		text-decoration: none;
+	}
+
+	a:hover {
+		background: var(--color-accent-hover);
+	}
+
 	h1 {
 		font-size: 2rem;
 		font-weight: 600;

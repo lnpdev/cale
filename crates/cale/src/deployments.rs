@@ -38,6 +38,8 @@ const KEPT_VARIABLES: [&str; 6] = [
 pub enum Action {
     /// Applies the compose and .env files.
     Deploy,
+    /// Pulls the images first, then does the same as `Deploy`.
+    Update,
     Start,
     Stop,
     Restart,
@@ -96,7 +98,8 @@ impl Deployments {
         let this = self.clone();
         tokio::spawn(async move {
             let result = match action {
-                Action::Deploy => this.deploy(&stack, &files).await,
+                Action::Deploy => this.deploy(&stack, &files, false).await,
+                Action::Update => this.deploy(&stack, &files, true).await,
                 Action::Start => this.compose(&stack, None, &["start"]).await,
                 Action::Stop => this.stop(&stack, &stops).await,
                 Action::Restart => this.compose(&stack, None, &["restart"]).await,
@@ -117,12 +120,21 @@ impl Deployments {
         true
     }
 
-    async fn deploy(&self, stack: &str, files: &StackFiles) -> io::Result<bool> {
+    async fn deploy(&self, stack: &str, files: &StackFiles, pull: bool) -> io::Result<bool> {
         self.log(stack, "Checking the files of the stack\n");
         let check = self.compose(stack, Some(files), &["config", "--quiet"]);
         if !check.await? {
             self.log(stack, "These files are not valid, nothing was changed\n");
             return Ok(false);
+        }
+
+        if pull {
+            self.log(stack, "Pulling images\n");
+            let pull = self.compose(stack, Some(files), &["pull", "--ignore-buildable"]);
+            if !pull.await? {
+                self.log(stack, "Some images could not be pulled, containers were not changed\n");
+                return Ok(false);
+            }
         }
 
         self.log(stack, "Applying changes\n");

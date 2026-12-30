@@ -14,9 +14,9 @@ Then open http://localhost:4280. Creating an account needs a setup code, printed
 docker compose logs cale
 ```
 
-All data lives in the `cale-data` volume.
+Accounts and settings live in the `cale-data` volume. Stacks created from Cale are written to `/opt/stacks` on the host.
 
-To edit compose and `.env` files and redeploy stacks from Cale, mount the folder that holds your stacks at the same path inside the container. There is a commented example in `compose.yaml`.
+To edit and redeploy stacks that live elsewhere, mount their folder in `compose.yaml` too, at the same path inside the container.
 
 ## Development
 
@@ -37,4 +37,4 @@ bun run build
 ./target/release/cale server
 ```
 
-The frontend is embedded in the binary. Use `--listen` or `CALE_LISTEN` to change the address, and `--data-dir` or `CALE_DATA_DIR` to change where the database is stored (`./data` by default).
+The frontend is embedded in the binary. Use `--listen` or `CALE_LISTEN` to change the address, and `--data-dir` or `CALE_DATA_DIR` to change where the database is stored (`./data` by default). New stacks go to a `stacks` folder next to it, unless `--stacks-dir` or `CALE_STACKS_DIR` says otherwise.

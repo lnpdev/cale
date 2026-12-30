@@ -296,6 +296,7 @@ dependencies = [
  "axum-extra",
  "bollard",
  "clap",
+ "futures-util",
  "getrandom",
  "rust-embed",
  "serde",

@@ -20,6 +20,7 @@ pub enum ApiError {
     TooManyAttempts,
     Docker(bollard::errors::Error),
     File(FileError),
+    StackExists,
     AlreadyDeploying,
     OwnContainer,
     Internal(anyhow::Error),
@@ -104,6 +105,11 @@ impl IntoResponse for ApiError {
                 StatusCode::CONFLICT,
                 "file_changed",
                 "This file was changed outside of Cale since you opened it".into(),
+            ),
+            Self::StackExists => (
+                StatusCode::CONFLICT,
+                "stack_exists",
+                "A stack or a folder with this name already exists".into(),
             ),
             Self::AlreadyDeploying => (
                 StatusCode::CONFLICT,

@@ -16,6 +16,8 @@
 
 	/** Such as "1 failed, 2 running". */
 	function summarize(containers: Container[]) {
+		if (!containers.length) return { state: 'stopped' as const, text: 'Not deployed' };
+
 		const counts = PRIORITY.map((state) => ({
 			state,
 			count: containers.filter((c) => c.state === state).length

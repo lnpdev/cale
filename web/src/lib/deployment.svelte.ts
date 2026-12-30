@@ -47,12 +47,12 @@ export function watchDeployment(stack: () => string, onfinish: () => void) {
 	}
 
 	onMount(() => {
-		// Picks up a deployment started before a page reload or from another browser.
+		// Picks up an action started from another page or browser, and shows why the last one failed.
 		getDeployment(stack()).then(
 			(latest) => {
-				if (stopped || busy || latest?.status !== 'running') return;
+				if (stopped || busy || !latest || latest.status === 'succeeded') return;
 				current = latest;
-				follow();
+				if (latest.status === 'running') follow();
 			},
 			() => {}
 		);

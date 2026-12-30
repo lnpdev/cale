@@ -16,9 +16,10 @@
 		onchanged: () => Promise<void>;
 		/** True while an action runs on the whole stack. */
 		disabled?: boolean;
+		logLinks?: boolean;
 	}
 
-	let { containers, onchanged, disabled = false }: Props = $props();
+	let { containers, onchanged, disabled = false, logLinks = true }: Props = $props();
 
 	const LABELS: Record<ContainerAction, string> = {
 		start: 'Start',
@@ -102,6 +103,12 @@
 						{/each}
 					</td>
 					<td class="actions">
+						{#if logLinks}
+							<a
+								href="/containers/{encodeURIComponent(container.name)}"
+								aria-label="Logs of {container.name}">Logs</a
+							>
+						{/if}
 						{#each actionsFor(container) as action (action)}
 							<button
 								aria-label="{LABELS[action]} {container.name}"
@@ -128,7 +135,7 @@
 
 	table {
 		width: 100%;
-		min-width: 54rem;
+		min-width: 58rem;
 		border-collapse: collapse;
 		text-align: left;
 	}
@@ -168,6 +175,11 @@
 		border-radius: var(--radius);
 		background: none;
 		cursor: pointer;
+	}
+
+	a {
+		margin-right: 0.75rem;
+		color: var(--color-accent);
 	}
 
 	button + button {

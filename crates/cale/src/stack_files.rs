@@ -12,15 +12,16 @@ use tokio::task::spawn_blocking;
 
 const MAX_SIZE: u64 = 1024 * 1024;
 
+/// A .env file usually holds secrets, so only its owner can read it.
+const ENV_MODE: u32 = 0o600;
+
 /// Where Compose found the files of a stack.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct StackFiles {
     pub working_dir: PathBuf,
     pub config_files: Vec<PathBuf>,
     /// Files given with `--env-file`. When empty, Compose reads `.env` by itself.
     pub env_files: Vec<PathBuf>,
-    /// Whether this Cale runs in a container of the stack.
-    pub runs_cale: bool,
 }
 
 #[derive(Serialize)]
@@ -44,7 +45,76 @@ pub enum FileError {
     Unknown,
 }
 
+/// Opposite of the comma separated lists `StackFiles::new` takes.
+pub fn join_paths(paths: &[PathBuf]) -> String {
+    let paths: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
+    paths.join(",")
+}
+
 impl StackFiles {
+    /// Takes comma separated lists of files, like in the labels set by Compose.
+    pub fn new(working_dir: &str, config_files: &str, env_files: &str) -> Self {
+        let working_dir = PathBuf::from(working_dir);
+        let paths = |list: &str| {
+            list.split(',')
+                .filter(|path| !path.is_empty())
+                .map(|path| working_dir.join(path))
+                .collect()
+        };
+        Self {
+            config_files: paths(config_files),
+            env_files: paths(env_files),
+            working_dir,
+        }
+    }
+
+    /// Writes the files of a new stack in its own folder. Fails if the folder exists.
+    pub async fn create(
+        stacks_dir: &Path,
+        name: &str,
+        compose: String,
+        env: Option<String>,
+    ) -> Result<Self, FileError> {
+        let stacks_dir = stacks_dir.to_owned();
+        let working_dir = stacks_dir.join(name);
+        blocking(move || {
+            let files = Self {
+                config_files: vec![working_dir.join("compose.yaml")],
+                env_files: Vec::new(),
+                working_dir,
+            };
+            match files.write_new(&stacks_dir, &compose, env.as_deref()) {
+                Ok(()) => Ok(files),
+                Err(error) => Err(FileError::Access {
+                    path: files.working_dir,
+                    error,
+                }),
+            }
+        })
+        .await
+    }
+
+    fn write_new(&self, stacks_dir: &Path, compose: &str, env: Option<&str>) -> io::Result<()> {
+        let folder = &self.working_dir;
+        fs::create_dir_all(stacks_dir)?;
+        fs::create_dir(folder)?;
+        copy_owner(stacks_dir, folder)?;
+
+        let write = || -> io::Result<()> {
+            for path in &self.config_files {
+                create_file(path, folder, compose, 0o644)?;
+            }
+            if let Some(env) = env {
+                create_file(&folder.join(".env"), folder, env, ENV_MODE)?;
+            }
+            Ok(())
+        };
+        // The folder was just created, so there is nothing else to lose in it.
+        write().inspect_err(|_| {
+            let _ = fs::remove_dir_all(folder);
+        })
+    }
+
     pub async fn read_compose(self) -> Result<Vec<ComposeFile>, FileError> {
         blocking(move || {
             self.config_files
@@ -102,7 +172,7 @@ impl StackFiles {
                 // Written in place, which keeps the owner and the permissions of the file.
                 fs::write(&path, content)
             } else {
-                create_private(&path, &self.working_dir, &content)
+                create_file(&path, &self.working_dir, &content, ENV_MODE)
             };
             result.map_err(|error| FileError::Access { path, error })
         })
@@ -143,17 +213,20 @@ fn read_text(path: &Path) -> io::Result<String> {
     fs::read_to_string(path)
 }
 
-/// A .env file usually holds secrets, so only its owner can read it.
-fn create_private(path: &Path, working_dir: &Path, content: &str) -> io::Result<()> {
+fn create_file(path: &Path, folder: &Path, content: &str, mode: u32) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .mode(0o600)
+        .mode(mode)
         .open(path)?;
     file.write_all(content.as_bytes())?;
+    copy_owner(folder, path)
+}
 
-    // Cale often runs as root in its container: hand the file over to whoever owns the stack.
-    let owner = fs::metadata(working_dir)?;
+/// Cale often runs as root in its container, this hands new files over to whoever
+/// owns the folder they are in.
+fn copy_owner(folder: &Path, path: &Path) -> io::Result<()> {
+    let owner = fs::metadata(folder)?;
     if let Err(error) = chown(path, Some(owner.uid()), Some(owner.gid())) {
         tracing::warn!("could not change the owner of {}: {error}", path.display());
     }
