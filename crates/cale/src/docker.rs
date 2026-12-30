@@ -10,7 +10,10 @@ use bollard::{
     Docker,
     container::LogOutput,
     errors::Error,
-    models::{ContainerSummary, ContainerSummaryStateEnum},
+    models::{
+        ContainerState, ContainerStateStatusEnum, ContainerSummary, ContainerSummaryStateEnum,
+        HealthStatusEnum,
+    },
     query_parameters::{InspectImageOptions, ListContainersOptionsBuilder, LogsOptionsBuilder},
 };
 use futures_util::Stream;
@@ -21,6 +24,8 @@ use crate::stack_files::StackFiles;
 // Docker has no notion of stacks, Compose keeps track of them with these labels.
 const PROJECT_LABEL: &str = "com.docker.compose.project";
 const SERVICE_LABEL: &str = "com.docker.compose.service";
+/// "True" for containers created by `docker compose run`.
+const ONE_OFF_LABEL: &str = "com.docker.compose.oneoff";
 const CONFIG_FILES_LABEL: &str = "com.docker.compose.project.config_files";
 const ENV_FILES_LABEL: &str = "com.docker.compose.project.environment_file";
 const WORKING_DIR_LABEL: &str = "com.docker.compose.project.working_dir";
@@ -227,6 +232,66 @@ pub async fn running_containers(stack: &str) -> Result<Vec<String>, Error> {
     Ok(containers.into_iter().filter_map(|c| c.id).collect())
 }
 
+/// How a container is doing after a deployment.
+#[derive(Debug, PartialEq)]
+pub enum Readiness {
+    /// Healthy, or finished without an error.
+    Ready,
+    /// Without a health check, only time tells whether it keeps running.
+    Running { started_at: String },
+    /// Its health check has not answered yet.
+    Starting,
+    Restarting,
+    /// Will not recover by itself. The text follows the name of the service.
+    Broken(String),
+}
+
+impl Readiness {
+    fn new(state: ContainerState) -> Self {
+        use ContainerStateStatusEnum as Docker;
+
+        match state.status {
+            Some(Docker::RUNNING) => match state.health.and_then(|health| health.status) {
+                Some(HealthStatusEnum::HEALTHY) => Self::Ready,
+                Some(HealthStatusEnum::STARTING) => Self::Starting,
+                Some(HealthStatusEnum::UNHEALTHY) => Self::Broken("is unhealthy".to_owned()),
+                _ => Self::Running {
+                    started_at: state.started_at.unwrap_or_default(),
+                },
+            },
+            Some(Docker::RESTARTING) => Self::Restarting,
+            Some(Docker::EXITED) => match state.exit_code {
+                Some(0) | None => Self::Ready,
+                Some(code) => Self::Broken(format!("exited with code {code}")),
+            },
+            Some(Docker::DEAD) => Self::Broken("is dead".to_owned()),
+            _ => Self::Ready,
+        }
+    }
+}
+
+/// Returns the id, service and readiness of the containers of these services.
+pub async fn readiness(
+    stack: &str,
+    services: &[String],
+) -> Result<Vec<(String, String, Readiness)>, Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    let mut containers = Vec::new();
+    for container in stack_containers(stack, true).await? {
+        if label(&container, ONE_OFF_LABEL).as_deref() == Some("True") {
+            continue;
+        }
+        let service = label(&container, SERVICE_LABEL).filter(|name| services.contains(name));
+        let (Some(service), Some(id)) = (service, container.id) else {
+            continue;
+        };
+        let details = docker.inspect_container(&id, None).await?;
+        let readiness = Readiness::new(details.state.unwrap_or_default());
+        containers.push((id, service, readiness));
+    }
+    Ok(containers)
+}
+
 /// The exact image used by a service.
 #[derive(Serialize, sqlx::FromRow)]
 pub struct UsedImage {
@@ -382,6 +447,23 @@ mod tests {
         assert_eq!(state("Exited (0) 2 days ago"), State::Stopped);
         assert_eq!(state("Exited (143) 5 minutes ago"), State::Stopped);
         assert_eq!(state("Exited (1) 5 seconds ago"), State::Failed);
+    }
+
+    #[test]
+    fn containers_that_exit_with_an_error_are_broken() {
+        let exited = |code| {
+            Readiness::new(ContainerState {
+                status: Some(ContainerStateStatusEnum::EXITED),
+                exit_code: Some(code),
+                ..Default::default()
+            })
+        };
+
+        assert_eq!(exited(0), Readiness::Ready);
+        assert_eq!(
+            exited(137),
+            Readiness::Broken("exited with code 137".to_owned())
+        );
     }
 
     #[test]

@@ -1,15 +1,17 @@
 <script lang="ts">
-	import type { Deployment } from '#lib/api.ts';
+	import { getHistory, type Deployment } from '#lib/api.ts';
+	import { formatDate } from '#lib/history.ts';
 	import StateLabel from './StateLabel.svelte';
 
 	interface Props {
+		stack: string;
 		deployment: Deployment | null;
 		/** Set when the deployment could not start. */
 		error: string;
 		onclose: () => void;
 	}
 
-	let { deployment, error, onclose }: Props = $props();
+	let { stack, deployment, error, onclose }: Props = $props();
 
 	const TEXTS = {
 		deploy: { running: 'Deploying...', succeeded: 'Deployed', failed: 'Deploy failed' },
@@ -22,6 +24,16 @@
 	};
 
 	const text = $derived(deployment && TEXTS[deployment.action][deployment.status]);
+
+	const canRollBack = $derived(
+		deployment?.status === 'failed' &&
+			(deployment.action === 'deploy' || deployment.action === 'update')
+	);
+
+	async function findLastWorking(stack: string) {
+		const entries = await getHistory(stack);
+		return entries.find(({ action, status }) => action !== 'save' && status === 'succeeded');
+	}
 </script>
 
 <section>
@@ -39,6 +51,18 @@
 			<button onclick={onclose}>Close</button>
 		{/if}
 	</div>
+	{#if canRollBack}
+		{#await findLastWorking(stack) then entry}
+			{#if entry}
+				<p class="suggestion">
+					The last version that worked is from {formatDate(entry.started_at)}.
+					<a href="/stacks/{encodeURIComponent(stack)}/history/{entry.id}">See it and roll back</a>
+				</p>
+			{/if}
+		{:catch}
+			<!-- Only a shortcut, the history tab reports the problem. -->
+		{/await}
+	{/if}
 	{#if deployment?.log}
 		<div class="log"><pre>{deployment.log}</pre></div>
 	{/if}
@@ -73,6 +97,15 @@
 
 	button:hover {
 		background: var(--color-line);
+	}
+
+	.suggestion {
+		padding: 0.75rem 1rem;
+		border-bottom: 1px solid var(--color-line);
+	}
+
+	a {
+		color: var(--color-accent);
 	}
 
 	/* Reversed, so the browser keeps it scrolled to the end while lines are added. */

@@ -124,6 +124,7 @@
 
 	{#if deployment.current || deployment.error}
 		<DeploymentPanel
+			stack={name}
 			deployment={deployment.current}
 			error={deployment.error}
 			onclose={deployment.dismiss}

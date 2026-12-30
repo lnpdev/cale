@@ -6,6 +6,7 @@ use std::{
     env, io,
     process::Stdio,
     sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -13,15 +14,24 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncRead, BufReader},
     process::Command,
     task::JoinHandle,
+    time::sleep,
 };
 
 use crate::{
-    docker::{self, RequestedStops, UsedImage},
+    docker::{self, Readiness, RequestedStops, UsedImage},
     stack_files::{FileError, Snapshot, StackFiles},
 };
 
 /// Only the end of longer logs is kept, in bytes.
 const MAX_LOG: usize = 256 * 1024;
+
+const CHECK_INTERVAL: Duration = Duration::from_secs(1);
+/// A container without a health check has to run this long to count as ready.
+const STABLE_AFTER: Duration = Duration::from_secs(10);
+/// Leaves time for a few restarts, some apps crash until their database is up.
+const MAX_WAIT: Duration = Duration::from_secs(60);
+/// Health checks can have a long start period, Docker decides when they fail.
+const MAX_HEALTH_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// Compose prefers environment variables over the .env file, so the ones of Cale
 /// must not reach it, apart from what the CLI needs to find Docker.
@@ -183,7 +193,89 @@ impl Deployments {
 
         self.log(stack, "Applying changes\n");
         // Never add --yes: it also accepts to recreate volumes, which deletes their data.
-        self.compose(stack, Some(files), &["up", "--detach"]).await
+        let up = self.compose(stack, Some(files), &["up", "--detach"]);
+        if !up.await? {
+            return Ok(false);
+        }
+
+        self.log(stack, "Waiting for the containers to be ready\n");
+        self.wait_until_ready(stack, files).await
+    }
+
+    /// Compose only starts the containers, this tells whether they keep running.
+    async fn wait_until_ready(&self, stack: &str, files: &StackFiles) -> io::Result<bool> {
+        // Containers of services deleted from the files are left out.
+        let output = compose_command(stack, Some(files))
+            .args(["config", "--services"])
+            .stdin(Stdio::null())
+            .output()
+            .await?;
+        if !output.status.success() {
+            self.log(stack, &String::from_utf8_lossy(&output.stderr));
+            return Ok(false);
+        }
+        let services: Vec<String> = String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect();
+
+        let begin = Instant::now();
+        // When each container was first seen running, with its start time: it changes
+        // if the container restarts between two checks.
+        let mut running: HashMap<String, (String, Instant)> = HashMap::new();
+        loop {
+            sleep(CHECK_INTERVAL).await;
+            let elapsed = begin.elapsed();
+            let containers = match docker::readiness(stack, &services).await {
+                Ok(containers) => containers,
+                // A container can disappear while it is being read, the next check may work.
+                Err(_) if elapsed < MAX_WAIT => continue,
+                Err(error) => {
+                    self.log(stack, &format!("Could not check the containers: {error}\n"));
+                    return Ok(false);
+                }
+            };
+
+            let mut waiting = false;
+            let mut problems = Vec::new();
+            for (id, service, readiness) in containers {
+                let (max_wait, problem) = match readiness {
+                    Readiness::Ready => continue,
+                    Readiness::Running { started_at } => {
+                        let seen = running
+                            .entry(id)
+                            .or_insert_with(|| (started_at.clone(), Instant::now()));
+                        if seen.0 != started_at {
+                            *seen = (started_at, Instant::now());
+                        }
+                        if seen.1.elapsed() >= STABLE_AFTER {
+                            continue;
+                        }
+                        (MAX_WAIT, "keeps restarting".to_owned())
+                    }
+                    Readiness::Restarting => (MAX_WAIT, "keeps restarting".to_owned()),
+                    Readiness::Starting => {
+                        (MAX_HEALTH_WAIT, "did not become healthy in time".to_owned())
+                    }
+                    Readiness::Broken(problem) => (Duration::ZERO, problem),
+                };
+                if elapsed < max_wait {
+                    waiting = true;
+                } else {
+                    problems.push(format!("{service} {problem}\n"));
+                }
+            }
+
+            if !problems.is_empty() {
+                self.log(stack, &problems.concat());
+                self.log(stack, "The logs of the container may tell why\n");
+                return Ok(false);
+            }
+            if !waiting {
+                self.log(stack, "Every container is ready\n");
+                return Ok(true);
+            }
+        }
     }
 
     async fn rollback(
@@ -249,8 +341,6 @@ impl Deployments {
         Ok(succeeded)
     }
 
-    /// Without files, Compose finds the containers by their labels. Stopping a stack
-    /// then works even when its files are broken or missing.
     /// Returns whether the command succeeded.
     async fn compose(
         &self,
@@ -258,24 +348,7 @@ impl Deployments {
         files: Option<&StackFiles>,
         args: &[&str],
     ) -> io::Result<bool> {
-        let mut command = docker_command();
-        command
-            .args(["compose", "--ansi", "never", "--progress", "plain"])
-            .args(["--project-name", stack]);
-        if let Some(files) = files {
-            command.arg("--project-directory").arg(&files.working_dir);
-            for path in &files.config_files {
-                command.arg("--file").arg(path);
-            }
-            for path in &files.env_files {
-                command.arg("--env-file").arg(path);
-            }
-            command.env("PWD", &files.working_dir);
-        } else {
-            // Away from any .env file, which Compose would read.
-            command.current_dir("/");
-        }
-
+        let mut command = compose_command(stack, files);
         command.args(args);
         self.run(stack, command).await
     }
@@ -317,6 +390,29 @@ impl Deployments {
     fn lock(&self) -> MutexGuard<'_, HashMap<String, Deployment>> {
         self.0.lock().expect("deployments lock poisoned")
     }
+}
+
+/// Without files, Compose finds the containers by their labels. Stopping a stack
+/// then works even when its files are broken or missing.
+fn compose_command(stack: &str, files: Option<&StackFiles>) -> Command {
+    let mut command = docker_command();
+    command
+        .args(["compose", "--ansi", "never", "--progress", "plain"])
+        .args(["--project-name", stack]);
+    if let Some(files) = files {
+        command.arg("--project-directory").arg(&files.working_dir);
+        for path in &files.config_files {
+            command.arg("--file").arg(path);
+        }
+        for path in &files.env_files {
+            command.arg("--env-file").arg(path);
+        }
+        command.env("PWD", &files.working_dir);
+    } else {
+        // Away from any .env file, which Compose would read.
+        command.current_dir("/");
+    }
+    command
 }
 
 fn docker_command() -> Command {
