@@ -1,0 +1,186 @@
+//! Reads the Docker host this process runs on.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use bollard::{
+    Docker,
+    errors::Error,
+    models::{ContainerSummary, ContainerSummaryStateEnum},
+    query_parameters::ListContainersOptionsBuilder,
+};
+use serde::Serialize;
+
+// Docker has no notion of stacks, Compose keeps track of them with these labels.
+const PROJECT_LABEL: &str = "com.docker.compose.project";
+const SERVICE_LABEL: &str = "com.docker.compose.service";
+const CONFIG_FILES_LABEL: &str = "com.docker.compose.project.config_files";
+
+#[derive(Serialize)]
+pub struct Listing {
+    stacks: Vec<Stack>,
+    /// Containers started without Compose.
+    standalone: Vec<Container>,
+}
+
+#[derive(Serialize)]
+struct Stack {
+    name: String,
+    containers: Vec<Container>,
+}
+
+#[derive(Serialize)]
+struct Container {
+    id: String,
+    name: String,
+    service: Option<String>,
+    /// Path on the Docker host, comma separated when there are several.
+    config_files: Option<String>,
+    image: String,
+    state: State,
+    /// Human readable text from Docker, such as "Up 3 hours (healthy)".
+    status: String,
+    ports: BTreeSet<Port>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum State {
+    Running,
+    Unhealthy,
+    Restarting,
+    Paused,
+    Stopped,
+    Failed,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord, Serialize)]
+struct Port {
+    private: u16,
+    /// Missing when the port is exposed but not published on the host.
+    public: Option<u16>,
+    protocol: String,
+}
+
+pub async fn list_stacks() -> Result<Listing, Error> {
+    // Connecting fails when the socket is missing, so this is done on each call:
+    // Docker can then be started or restarted after Cale.
+    let docker = Docker::connect_with_local_defaults()?;
+    let options = ListContainersOptionsBuilder::new().all(true).build();
+
+    let mut stacks: BTreeMap<String, Vec<Container>> = BTreeMap::new();
+    let mut standalone = Vec::new();
+    for summary in docker.list_containers(Some(options)).await? {
+        let project = label(&summary, PROJECT_LABEL);
+        let container = Container::from(summary);
+        match project {
+            Some(project) => stacks.entry(project).or_default().push(container),
+            None => standalone.push(container),
+        }
+    }
+
+    let sorted = |mut containers: Vec<Container>| {
+        containers.sort_by(|a, b| a.name.cmp(&b.name));
+        containers
+    };
+    Ok(Listing {
+        stacks: stacks
+            .into_iter()
+            .map(|(name, containers)| Stack {
+                name,
+                containers: sorted(containers),
+            })
+            .collect(),
+        standalone: sorted(standalone),
+    })
+}
+
+impl From<ContainerSummary> for Container {
+    fn from(summary: ContainerSummary) -> Self {
+        let service = label(&summary, SERVICE_LABEL);
+        let config_files = label(&summary, CONFIG_FILES_LABEL);
+        let status = summary.status.unwrap_or_default();
+
+        // The same port is listed once for IPv4 and once for IPv6, the set merges them.
+        let ports = summary
+            .ports
+            .unwrap_or_default()
+            .into_iter()
+            .map(|port| Port {
+                private: port.private_port,
+                public: port.public_port,
+                protocol: port.typ.map(|typ| typ.to_string()).unwrap_or_default(),
+            })
+            .collect();
+
+        Self {
+            id: summary.id.unwrap_or_default(),
+            name: container_name(summary.names.unwrap_or_default()),
+            service,
+            config_files,
+            image: summary.image.unwrap_or_default(),
+            state: State::new(summary.state, &status),
+            status,
+            ports,
+        }
+    }
+}
+
+impl State {
+    fn new(state: Option<ContainerSummaryStateEnum>, status: &str) -> Self {
+        use ContainerSummaryStateEnum as Docker;
+
+        match state {
+            Some(Docker::RUNNING) if status.contains("(unhealthy)") => Self::Unhealthy,
+            Some(Docker::RUNNING) => Self::Running,
+            Some(Docker::RESTARTING) => Self::Restarting,
+            Some(Docker::PAUSED) => Self::Paused,
+            Some(Docker::DEAD) => Self::Failed,
+            // 130, 137 and 143 are what `docker stop` and Ctrl+C usually leave behind.
+            Some(Docker::EXITED) => match exit_code(status) {
+                Some(0 | 130 | 137 | 143) | None => Self::Stopped,
+                Some(_) => Self::Failed,
+            },
+            _ => Self::Stopped,
+        }
+    }
+}
+
+/// The container list only gives the exit code inside its text: "Exited (1) 2 days ago".
+fn exit_code(status: &str) -> Option<i64> {
+    let (code, _) = status.strip_prefix("Exited (")?.split_once(')')?;
+    code.parse().ok()
+}
+
+/// Names start with a slash. Legacy links add names like "/other/alias", which are skipped.
+fn container_name(names: Vec<String>) -> String {
+    names
+        .iter()
+        .map(|name| name.trim_start_matches('/'))
+        .find(|name| !name.contains('/'))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn label(summary: &ContainerSummary, key: &str) -> Option<String> {
+    summary.labels.as_ref()?.get(key).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exited_containers_are_failed_only_on_error() {
+        let state = |status| State::new(Some(ContainerSummaryStateEnum::EXITED), status);
+
+        assert_eq!(state("Exited (0) 2 days ago"), State::Stopped);
+        assert_eq!(state("Exited (143) 5 minutes ago"), State::Stopped);
+        assert_eq!(state("Exited (1) 5 seconds ago"), State::Failed);
+    }
+
+    #[test]
+    fn container_name_ignores_links() {
+        let names = vec!["/web/db".to_owned(), "/db".to_owned()];
+        assert_eq!(container_name(names), "db");
+    }
+}

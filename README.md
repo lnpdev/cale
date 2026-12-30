@@ -26,6 +26,8 @@ bun run dev
 
 This starts the Rust server and Vite together. Open the URL printed by Vite, it proxies `/api` to the server on `127.0.0.1:4280`.
 
+Cale shows the containers of your own machine, so Docker has to be running. `bun run demo:up` starts two small stacks that cover every state (running, unhealthy, restarting, failed, stopped), and `bun run demo:down` removes them.
+
 ## Build from source
 
 ```sh

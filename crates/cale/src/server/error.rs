@@ -16,6 +16,7 @@ pub enum ApiError {
     InvalidSetupCode,
     UsernameTaken,
     TooManyAttempts,
+    Docker(bollard::errors::Error),
     Internal(anyhow::Error),
 }
 
@@ -73,6 +74,14 @@ impl IntoResponse for ApiError {
                 "too_many_attempts",
                 "Too many attempts, try again in a minute".into(),
             ),
+            Self::Docker(error) => {
+                tracing::warn!("docker request failed: {error}");
+                (
+                    StatusCode::BAD_GATEWAY,
+                    "docker_unavailable",
+                    "Cannot reach Docker. Check that it is running and that Cale can access its socket.".into(),
+                )
+            }
             Self::Internal(error) => {
                 // Details stay in the logs, clients only get a generic message.
                 tracing::error!("internal error: {error:#}");

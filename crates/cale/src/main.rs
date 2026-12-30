@@ -1,3 +1,4 @@
+mod docker;
 mod server;
 
 use std::{net::SocketAddr, path::PathBuf};

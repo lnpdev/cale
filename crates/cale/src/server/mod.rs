@@ -1,6 +1,7 @@
 mod api;
 mod auth;
 mod db;
+mod environments;
 mod error;
 mod extract;
 mod web;

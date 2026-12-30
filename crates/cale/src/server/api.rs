@@ -4,13 +4,17 @@ use axum::{
 };
 use serde::Serialize;
 
-use super::{AppState, auth, error::ApiError};
+use super::{AppState, auth, environments, error::ApiError};
 
 pub fn router(state: AppState) -> Router {
     // New routes go here, unless they really have to work without a session.
     let protected = Router::new()
         .route("/auth/me", get(auth::me))
         .route("/auth/logout", post(auth::logout))
+        .route(
+            "/environments/{environment}/stacks",
+            get(environments::stacks),
+        )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,

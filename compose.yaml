@@ -9,6 +9,8 @@ services:
       - "127.0.0.1:4280:4280"
     volumes:
       - cale-data:/data
+      # Gives Cale full control over Docker, which amounts to root access on this machine.
+      - /var/run/docker.sock:/var/run/docker.sock
 
 volumes:
   cale-data:

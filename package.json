@@ -5,6 +5,8 @@
 		"dev": "bun run --parallel dev:server dev:web",
 		"dev:server": "cargo run -- server",
 		"dev:web": "cd web && bun install && bun run dev",
+		"demo:up": "docker compose -f dev/web/compose.yaml up -d && docker compose -f dev/jobs/compose.yaml up -d",
+		"demo:down": "docker compose -f dev/web/compose.yaml down && docker compose -f dev/jobs/compose.yaml down",
 		"build": "bun run build:web && cargo build --release",
 		"build:web": "cd web && bun install --frozen-lockfile && bun run build"
 	}

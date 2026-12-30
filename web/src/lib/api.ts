@@ -19,6 +19,41 @@ export interface User {
 	username: string;
 }
 
+export type ContainerState =
+	| 'running'
+	| 'unhealthy'
+	| 'restarting'
+	| 'paused'
+	| 'stopped'
+	| 'failed';
+
+export interface Port {
+	private: number;
+	public: number | null;
+	protocol: string;
+}
+
+export interface Container {
+	id: string;
+	name: string;
+	service: string | null;
+	config_files: string | null;
+	image: string;
+	state: ContainerState;
+	status: string;
+	ports: Port[];
+}
+
+export interface Stack {
+	name: string;
+	containers: Container[];
+}
+
+export interface StackListing {
+	stacks: Stack[];
+	standalone: Container[];
+}
+
 type Fetch = typeof fetch;
 
 async function request<T>(path: string, init?: RequestInit, fetcher: Fetch = fetch): Promise<T> {
@@ -75,3 +110,6 @@ export const login = (username: string, password: string) =>
 	post<User>('/auth/login', { username, password });
 
 export const logout = () => post<void>('/auth/logout');
+
+export const getStacks = (environment = 'local') =>
+	request<StackListing>(`/environments/${encodeURIComponent(environment)}/stacks`);

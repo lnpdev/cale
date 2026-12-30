@@ -1,0 +1,20 @@
+# Demo stack: everything runs, except one container that fails its health check.
+name: demo-web
+
+services:
+  proxy:
+    image: nginx:1-alpine
+    ports:
+      - "127.0.0.1:8088:80"
+
+  api:
+    image: traefik/whoami:latest
+
+  cache:
+    image: alpine:3
+    init: true
+    command: sleep infinity
+    healthcheck:
+      test: ["CMD", "false"]
+      interval: 5s
+      retries: 1

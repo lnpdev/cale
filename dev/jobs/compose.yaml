@@ -1,0 +1,17 @@
+# Demo stack: one container in a restart loop, one that failed and one that finished.
+name: demo-jobs
+
+services:
+  worker:
+    image: alpine:3
+    init: true
+    command: sh -c 'echo "connecting to the queue"; sleep 1; echo "connection refused" >&2; exit 1'
+    restart: always
+
+  migration:
+    image: alpine:3
+    command: sh -c 'echo "table already exists" >&2; exit 1'
+
+  backup:
+    image: alpine:3
+    command: echo "backup done"
