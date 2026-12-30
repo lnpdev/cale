@@ -57,6 +57,8 @@ pub struct EnvFile {
 
 pub enum FileError {
     Access { path: PathBuf, error: io::Error },
+    /// The file is in a folder of the host that Cale's container does not have.
+    NotMounted { path: PathBuf, folder: PathBuf },
     /// The file is not the one the edit was based on.
     Changed,
     /// The path is not one of the compose files of the stack.
@@ -138,10 +140,11 @@ impl StackFiles {
     }
 
     pub async fn snapshot(self) -> Result<Snapshot, FileError> {
+        let env_path = self.main_env_path();
         blocking(move || {
             let compose = read_all(self.config_files)?;
             let env = if self.env_files.is_empty() {
-                let EnvFile { path, content } = read_env(&self.working_dir)?;
+                let EnvFile { path, content } = read_env(env_path)?;
                 content
                     .map(|content| TextFile { path, content })
                     .into_iter()
@@ -193,6 +196,16 @@ impl StackFiles {
         }
     }
 
+    /// The env file to edit. Compose ignores `.env` when it is given other files, and
+    /// the last one wins.
+    fn main_env_path(&self) -> PathBuf {
+        let default = self.working_dir.join(".env");
+        match self.env_files.last() {
+            Some(last) if !self.env_files.contains(&default) => last.clone(),
+            _ => default,
+        }
+    }
+
     /// `previous` is the content the edit started from.
     pub async fn write_compose(
         self,
@@ -217,7 +230,7 @@ impl StackFiles {
     }
 
     pub async fn read_env(self) -> Result<EnvFile, FileError> {
-        blocking(move || read_env(&self.working_dir)).await
+        blocking(move || read_env(self.main_env_path())).await
     }
 
     /// `previous` is the content the edit started from, `None` when there was no file.
@@ -227,7 +240,7 @@ impl StackFiles {
         previous: Option<String>,
     ) -> Result<(), FileError> {
         blocking(move || {
-            let current = read_env(&self.working_dir)?;
+            let current = read_env(self.main_env_path())?;
             if current.content != previous {
                 return Err(FileError::Changed);
             }
@@ -237,7 +250,8 @@ impl StackFiles {
                 // Written in place, which keeps the owner and the permissions of the file.
                 fs::write(&path, content)
             } else {
-                create_file(&path, &self.working_dir, &content, ENV_MODE)
+                let folder = path.parent().unwrap_or(&self.working_dir);
+                create_file(&path, folder, &content, ENV_MODE)
             };
             result.map_err(|error| FileError::Access { path, error })
         })
@@ -255,14 +269,15 @@ fn read_all(paths: Vec<PathBuf>) -> Result<Vec<TextFile>, FileError> {
         .collect()
 }
 
-fn read_env(working_dir: &Path) -> Result<EnvFile, FileError> {
+fn read_env(path: PathBuf) -> Result<EnvFile, FileError> {
     // Without this, a folder that is not mounted looks like a stack without a .env file.
-    if let Err(error) = fs::read_dir(working_dir) {
-        let path = working_dir.to_owned();
+    if let Some(folder) = path.parent()
+        && let Err(error) = fs::read_dir(folder)
+    {
+        let path = folder.to_owned();
         return Err(FileError::Access { path, error });
     }
 
-    let path = working_dir.join(".env");
     match read_text(&path) {
         Ok(content) => Ok(EnvFile {
             path,

@@ -4,6 +4,7 @@
 use std::{
     collections::HashMap,
     env, io,
+    path::Path,
     process::Stdio,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -13,12 +14,12 @@ use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, BufReader},
     process::Command,
-    task::JoinHandle,
+    task::{JoinHandle, spawn_blocking},
     time::{sleep, timeout},
 };
 
 use crate::{
-    docker::{self, Readiness, RequestedStops, UsedImage},
+    docker::{self, Readiness, RequestedStops, ServiceBind, UsedImage},
     stack_files::{FileError, Snapshot, StackFiles},
 };
 
@@ -182,6 +183,30 @@ impl Deployments {
         if !check.await? {
             self.log(stack, "These files are not valid, containers were not changed\n");
             return Ok(false);
+        }
+
+        match moved_folders(stack, files).await {
+            Ok(moved) if moved.is_empty() => {}
+            Ok(moved) => {
+                for MovedFolder { service, from, to } in moved {
+                    self.log(
+                        stack,
+                        &format!("{service} uses {from}, but would switch to {to} and its data would seem lost\n"),
+                    );
+                }
+                self.log(
+                    stack,
+                    "Write the full paths used now in the compose file, containers were not changed\n",
+                );
+                return Ok(false);
+            }
+            Err(error) => {
+                self.log(
+                    stack,
+                    &format!("Could not check the folders, containers were not changed: {error}\n"),
+                );
+                return Ok(false);
+            }
         }
 
         let mut old_images = Vec::new();
@@ -361,6 +386,7 @@ impl Deployments {
         if let Err(error) = files.clone().restore(version.files).await {
             let reason = match error {
                 FileError::Access { path, error } => format!("{}: {error}", path.display()),
+                FileError::NotMounted { path, .. } => format!("{} is not mounted", path.display()),
                 FileError::Changed | FileError::Unknown => "the files have changed".to_owned(),
             };
             self.log(stack, &format!("Could not restore the files, {reason}\n"));
@@ -440,7 +466,25 @@ impl Deployments {
 #[derive(Deserialize)]
 struct Config {
     #[serde(default)]
+    services: HashMap<String, ServiceConfig>,
+    #[serde(default)]
     volumes: HashMap<String, VolumeConfig>,
+}
+
+#[derive(Deserialize)]
+struct ServiceConfig {
+    #[serde(default)]
+    volumes: Vec<ServiceVolume>,
+}
+
+#[derive(Deserialize)]
+struct ServiceVolume {
+    #[serde(rename = "type")]
+    kind: String,
+    /// Missing for anonymous volumes.
+    source: Option<String>,
+    #[serde(default)]
+    target: String,
 }
 
 #[derive(Deserialize)]
@@ -455,7 +499,72 @@ pub async fn configured_volumes(
     stack: &str,
     files: &StackFiles,
 ) -> anyhow::Result<Option<Vec<String>>> {
-    // Without the profiles, volumes of optional services would be missing.
+    let config = read_config(stack, files).await?;
+    Ok(config.map(|config| {
+        let volumes = config.volumes.into_values();
+        volumes.map(|volume| volume.name).collect()
+    }))
+}
+
+struct MovedFolder {
+    service: String,
+    from: String,
+    to: String,
+}
+
+/// Some tools give Docker the real path of `./data`, without a trace in the labels. From
+/// here, it would become a folder at the recorded path, which is empty on the host.
+/// This only happens to stacks found by `locate`.
+async fn moved_folders(stack: &str, files: &StackFiles) -> anyhow::Result<Vec<MovedFolder>> {
+    let working_dir = files.working_dir.clone();
+    let real = spawn_blocking(move || working_dir.canonicalize()).await??;
+    if real == files.working_dir {
+        return Ok(Vec::new());
+    }
+    let Some(config) = read_config(stack, files).await? else {
+        return Ok(Vec::new());
+    };
+
+    let mut moved = Vec::new();
+    for ServiceBind {
+        service,
+        source,
+        target,
+    } in docker::service_binds(stack).await?
+    {
+        let configured = config
+            .services
+            .get(&service)
+            .into_iter()
+            .flat_map(|config| &config.volumes)
+            .find(|volume| volume.kind == "bind" && volume.target == target)
+            .and_then(|volume| volume.source.as_ref());
+        if let Some(configured) = configured
+            && is_moved(&files.working_dir, &source, configured)
+        {
+            moved.push(MovedFolder {
+                service,
+                from: source,
+                to: configured.clone(),
+            });
+        }
+    }
+    Ok(moved)
+}
+
+/// Whether both are the same folder of the stack, under different roots.
+fn is_moved(working_dir: &Path, current: &str, configured: &str) -> bool {
+    let Some(parent) = working_dir.parent() else {
+        return false;
+    };
+    // Starts with the name of the stack's folder, "data" alone could be anything.
+    let relative = Path::new(configured).strip_prefix(parent);
+    current != configured && relative.is_ok_and(|relative| Path::new(current).ends_with(relative))
+}
+
+/// Returns `None` when the files are not valid.
+async fn read_config(stack: &str, files: &StackFiles) -> anyhow::Result<Option<Config>> {
+    // Without the profiles, optional services and their volumes would be missing.
     let output = compose_command(stack, Some(files))
         .args(["--profile", "*", "config", "--format", "json"])
         .stdin(Stdio::null())
@@ -464,9 +573,7 @@ pub async fn configured_volumes(
     if !output.status.success() {
         return Ok(None);
     }
-    let config: Config = serde_json::from_slice(&output.stdout)?;
-    let volumes = config.volumes.into_values();
-    Ok(Some(volumes.map(|volume| volume.name).collect()))
+    Ok(Some(serde_json::from_slice(&output.stdout)?))
 }
 
 /// Without files, Compose finds the containers by their labels. Stopping a stack
@@ -507,4 +614,20 @@ fn docker_command() -> Command {
     let mut command = Command::new("docker");
     command.env_clear().envs(variables);
     command
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_same_folder_under_another_root_is_moved() {
+        let configured = "/app/data/projects/blog/data";
+        let moved = |current| is_moved(Path::new("/app/data/projects/blog"), current, configured);
+
+        assert!(moved("/var/lib/docker/volumes/arcane/_data/projects/blog/data"));
+        assert!(!moved(configured));
+        // Changed on purpose in the compose file.
+        assert!(!moved("/srv/data"));
+    }
 }

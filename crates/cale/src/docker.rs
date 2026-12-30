@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -15,8 +16,8 @@ use bollard::{
         HealthStatusEnum,
     },
     query_parameters::{
-        InspectImageOptions, ListContainersOptionsBuilder, ListVolumesOptionsBuilder,
-        LogsOptionsBuilder, RemoveVolumeOptions,
+        ContainerArchiveInfoOptionsBuilder, InspectImageOptions, ListContainersOptionsBuilder,
+        ListVolumesOptionsBuilder, LogsOptionsBuilder, RemoveVolumeOptions,
     },
 };
 use futures_util::Stream;
@@ -388,6 +389,96 @@ pub async fn find_stack_files(stack: &str) -> Result<Option<StackFiles>, Error> 
     let containers = stack_containers(stack, true).await?;
     let latest = containers.iter().max_by_key(|c| c.created);
     Ok(latest.and_then(stack_files))
+}
+
+/// A folder of the host, or a volume, that a container sees at another path.
+pub struct Mount {
+    /// Path on the host, also for volumes.
+    pub source: PathBuf,
+    pub destination: PathBuf,
+}
+
+pub struct ContainerMounts {
+    pub id: String,
+    /// Whether this Cale runs in it.
+    pub is_cale: bool,
+    pub mounts: Vec<Mount>,
+}
+
+/// Returns the mounts of every container, including the stopped ones.
+pub async fn container_mounts() -> Result<Vec<ContainerMounts>, Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    let options = ListContainersOptionsBuilder::new().all(true).build();
+    let mut containers = Vec::new();
+    for id in docker
+        .list_containers(Some(options))
+        .await?
+        .into_iter()
+        .filter_map(|container| container.id)
+    {
+        // It may have been removed since the list was made.
+        let Ok(details) = docker.inspect_container(&id, None).await else {
+            continue;
+        };
+        let mounts = details.mounts.unwrap_or_default().into_iter();
+        let mounts = mounts
+            .filter_map(|mount| {
+                Some(Mount {
+                    source: mount.source.filter(|source| !source.is_empty())?.into(),
+                    destination: mount.destination?.into(),
+                })
+            })
+            .collect();
+        containers.push(ContainerMounts {
+            is_cale: is_own_container(&id),
+            id,
+            mounts,
+        });
+    }
+    Ok(containers)
+}
+
+/// Whether a path exists inside a container, even a stopped one.
+pub async fn has_path(container: &str, path: &Path) -> bool {
+    let Ok(docker) = Docker::connect_with_local_defaults() else {
+        return false;
+    };
+    let options = ContainerArchiveInfoOptionsBuilder::default()
+        .path(&path.to_string_lossy())
+        .build();
+    docker
+        .get_container_archive_info(container, Some(options))
+        .await
+        .is_ok()
+}
+
+/// A folder of the host given to a service.
+pub struct ServiceBind {
+    pub service: String,
+    pub source: String,
+    pub target: String,
+}
+
+/// Returns the folders the containers of a stack use now.
+pub async fn service_binds(stack: &str) -> Result<Vec<ServiceBind>, Error> {
+    let mut binds = Vec::new();
+    for container in stack_containers(stack, true).await? {
+        let Some(service) = label(&container, SERVICE_LABEL) else {
+            continue;
+        };
+        for mount in container.mounts.unwrap_or_default() {
+            if mount.typ.as_deref() == Some("bind")
+                && let (Some(source), Some(target)) = (mount.source, mount.destination)
+            {
+                binds.push(ServiceBind {
+                    service: service.clone(),
+                    source,
+                    target,
+                });
+            }
+        }
+    }
+    Ok(binds)
 }
 
 /// Whether this Cale runs in a container of the stack.

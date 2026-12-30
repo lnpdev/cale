@@ -57,6 +57,8 @@ Cale lists every stack already running on the machine. To edit and redeploy thos
       - /home/me/docker:/home/me/docker
 ```
 
+Stacks deployed from Arcane, Portainer or another container work too. Cale looks for the container that has their files and opens them where they are, `.env` included. If it needs one more folder, the error gives the line to add. If a redeploy would move a `./data` folder elsewhere on the host, Cale stops before changing anything.
+
 ## Several machines
 
 One Cale can manage the Docker of other machines. Each one runs an agent, from the same image, that connects to your Cale by itself: no port to open on that machine.

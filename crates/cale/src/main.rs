@@ -1,5 +1,6 @@
 mod deployments;
 mod docker;
+mod locate;
 mod server;
 mod stack_files;
 

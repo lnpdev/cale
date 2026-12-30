@@ -93,6 +93,8 @@
     volumes:
       - cale-agent-data:/data
       - /var/run/docker.sock:/var/run/docker.sock
+      # Lets Cale open the files of stacks that Arcane or Portainer keep in a volume.
+      - /var/lib/docker/volumes:/var/lib/docker/volumes
       # Add a line for each other folder that holds stacks, both paths must be identical.
       - /opt/stacks:/opt/stacks
 

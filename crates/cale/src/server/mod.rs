@@ -41,6 +41,8 @@ struct AppState {
     agents: Agents,
     deployments: Deployments,
     stops: RequestedStops,
+    /// Absolute path of the folder with the database.
+    data_dir: Arc<Path>,
     /// Absolute path of the folder where new stacks are created.
     stacks_dir: Arc<Path>,
     /// Becomes true on shutdown. Endless responses have to watch it, the server waits
@@ -63,6 +65,7 @@ async fn open_state(
         agents: Agents::default(),
         deployments: Deployments::default(),
         stops: RequestedStops::default(),
+        data_dir: path::absolute(data_dir)?.into(),
         stacks_dir: path::absolute(stacks_dir)?.into(),
         stopping,
     };

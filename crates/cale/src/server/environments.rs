@@ -15,6 +15,7 @@ use super::{AppState, auth::User, error::ApiError, extract::JsonBody, history, s
 use crate::{
     deployments::{self, Action, Deployment, Operation, Status},
     docker::{self, ContainerAction, Listing, Stack, Volume},
+    locate,
     stack_files::{EnvFile, FileError, StackFiles, TextFile},
 };
 
@@ -176,7 +177,7 @@ pub async fn compose_files(
     State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
 ) -> Result<Json<Vec<TextFile>>, ApiError> {
-    let files = find_files(&state, &environment, &stack).await?;
+    let files = reach_files(&state, &environment, &stack).await?;
     let compose = files.read_compose().await.map_err(ApiError::File)?;
     Ok(Json(compose))
 }
@@ -195,7 +196,7 @@ pub async fn save_compose_file(
     Path((environment, stack)): Path<(String, String)>,
     JsonBody(body): JsonBody<ComposeBody>,
 ) -> Result<StatusCode, ApiError> {
-    let files = find_files(&state, &environment, &stack).await?;
+    let files = reach_files(&state, &environment, &stack).await?;
     files
         .write_compose(body.path, body.content, body.previous)
         .await
@@ -207,7 +208,7 @@ pub async fn env_file(
     State(state): State<AppState>,
     Path((environment, stack)): Path<(String, String)>,
 ) -> Result<Json<EnvFile>, ApiError> {
-    let files = find_files(&state, &environment, &stack).await?;
+    let files = reach_files(&state, &environment, &stack).await?;
     let env = files.read_env().await.map_err(ApiError::File)?;
     Ok(Json(env))
 }
@@ -224,7 +225,7 @@ pub async fn save_env_file(
     Path((environment, stack)): Path<(String, String)>,
     JsonBody(body): JsonBody<EnvBody>,
 ) -> Result<StatusCode, ApiError> {
-    let files = find_files(&state, &environment, &stack).await?;
+    let files = reach_files(&state, &environment, &stack).await?;
     files
         .write_env(body.content, body.previous)
         .await
@@ -292,6 +293,9 @@ pub async fn control_stack(
     }
     // Reading the files first also gives a clearer error than Compose when they are not mounted.
     let snapshot = if matches!(action, Action::Deploy | Action::Update) {
+        locate::reach(&files, &state.data_dir)
+            .await
+            .map_err(ApiError::File)?;
         Some(files.clone().snapshot().await.map_err(ApiError::File)?)
     } else {
         None
@@ -321,7 +325,7 @@ pub async fn rollback(
     Extension(user): Extension<User>,
     Path((environment, stack, id)): Path<(String, String, i64)>,
 ) -> Result<StatusCode, ApiError> {
-    let files = find_files(&state, &environment, &stack).await?;
+    let files = reach_files(&state, &environment, &stack).await?;
     if docker::runs_cale(&stack).await.map_err(ApiError::Docker)? {
         return Err(ApiError::OwnContainer);
     }
@@ -398,7 +402,7 @@ async fn find_unused_volumes(
     environment: &str,
     stack: &str,
 ) -> Result<Vec<Volume>, ApiError> {
-    let files = find_files(state, environment, stack).await?;
+    let files = reach_files(state, environment, stack).await?;
     let configured = deployments::configured_volumes(stack, &files)
         .await?
         .ok_or_else(|| {
@@ -407,6 +411,19 @@ async fn find_unused_volumes(
     docker::unused_volumes(stack, &configured)
         .await
         .map_err(ApiError::Docker)
+}
+
+/// Same as `find_files`, for requests that read or write the files.
+async fn reach_files(
+    state: &AppState,
+    environment: &str,
+    stack: &str,
+) -> Result<StackFiles, ApiError> {
+    let files = find_files(state, environment, stack).await?;
+    locate::reach(&files, &state.data_dir)
+        .await
+        .map_err(ApiError::File)?;
+    Ok(files)
 }
 
 /// Asks Docker first, then falls back on what Cale remembers of a removed stack.

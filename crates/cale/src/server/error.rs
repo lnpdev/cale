@@ -110,6 +110,16 @@ impl IntoResponse for ApiError {
                 )
                 .into(),
             ),
+            Self::File(FileError::NotMounted { path, folder }) => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "file_not_mounted",
+                format!(
+                    "Cale found {} but cannot open it. Add this line to the volumes in the compose.yaml of Cale on this machine, then run docker compose up -d there: - {folder}:{folder}",
+                    path.display(),
+                    folder = folder.display()
+                )
+                .into(),
+            ),
             Self::File(FileError::Changed) => (
                 StatusCode::CONFLICT,
                 "file_changed",
