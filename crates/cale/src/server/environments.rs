@@ -13,8 +13,8 @@ use serde::Deserialize;
 
 use super::{AppState, auth::User, error::ApiError, extract::JsonBody, history, stacks};
 use crate::{
-    deployments::{Action, Deployment, Operation, Status},
-    docker::{self, ContainerAction, Listing, Stack},
+    deployments::{self, Action, Deployment, Operation, Status},
+    docker::{self, ContainerAction, Listing, Stack, Volume},
     stack_files::{EnvFile, FileError, StackFiles, TextFile},
 };
 
@@ -361,6 +361,51 @@ fn require_local(environment: &str) -> Result<(), ApiError> {
     } else {
         Err(ApiError::NotFound)
     }
+}
+
+/// Lists the volumes left behind by a stack: not in its files anymore, nor in a container.
+pub async fn unused_volumes(
+    State(state): State<AppState>,
+    Path((environment, stack)): Path<(String, String)>,
+) -> Result<Json<Vec<Volume>>, ApiError> {
+    Ok(Json(find_unused_volumes(&state, &environment, &stack).await?))
+}
+
+pub async fn remove_volume(
+    State(state): State<AppState>,
+    Path((environment, stack, volume)): Path<(String, String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let latest = state.deployments.latest(&stack);
+    if latest.is_some_and(|deployment| deployment.status == Status::Running) {
+        return Err(ApiError::AlreadyDeploying);
+    }
+    // Checked again, the files may have changed since the list was shown.
+    let unused = find_unused_volumes(&state, &environment, &stack).await?;
+    if !unused.iter().any(|unused| unused.name == volume) {
+        return Err(ApiError::BadRequest(
+            "This volume is used again or already deleted".to_owned(),
+        ));
+    }
+    docker::remove_volume(&volume)
+        .await
+        .map_err(ApiError::Docker)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn find_unused_volumes(
+    state: &AppState,
+    environment: &str,
+    stack: &str,
+) -> Result<Vec<Volume>, ApiError> {
+    let files = find_files(state, environment, stack).await?;
+    let configured = deployments::configured_volumes(stack, &files)
+        .await?
+        .ok_or_else(|| {
+            ApiError::BadRequest("The files of this stack are not valid".to_owned())
+        })?;
+    docker::unused_volumes(stack, &configured)
+        .await
+        .map_err(ApiError::Docker)
 }
 
 /// Asks Docker first, then falls back on what Cale remembers of a removed stack.

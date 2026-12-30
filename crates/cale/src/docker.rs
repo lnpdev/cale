@@ -14,7 +14,10 @@ use bollard::{
         ContainerState, ContainerStateStatusEnum, ContainerSummary, ContainerSummaryStateEnum,
         HealthStatusEnum,
     },
-    query_parameters::{InspectImageOptions, ListContainersOptionsBuilder, LogsOptionsBuilder},
+    query_parameters::{
+        InspectImageOptions, ListContainersOptionsBuilder, ListVolumesOptionsBuilder,
+        LogsOptionsBuilder, RemoveVolumeOptions,
+    },
 };
 use futures_util::Stream;
 use serde::{Deserialize, Serialize};
@@ -301,6 +304,42 @@ pub struct UsedImage {
     pub image_id: String,
     /// Name to pull this exact image again. Missing for images built on the host.
     pub digest: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Volume {
+    pub name: String,
+    created_at: Option<String>,
+}
+
+/// Lists the volumes Compose created for a stack that no container uses, even a stopped
+/// one, apart from the `configured` ones: a removed stack still needs those.
+pub async fn unused_volumes(stack: &str, configured: &[String]) -> Result<Vec<Volume>, Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    let filters = HashMap::from([
+        ("dangling", vec!["true".to_owned()]),
+        ("label", vec![format!("{PROJECT_LABEL}={stack}")]),
+    ]);
+    let options = ListVolumesOptionsBuilder::new().filters(&filters).build();
+    let volumes = docker.list_volumes(Some(options)).await?.volumes;
+
+    let mut unused: Vec<Volume> = volumes
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|volume| !configured.contains(&volume.name))
+        .map(|volume| Volume {
+            name: volume.name,
+            created_at: volume.created_at,
+        })
+        .collect();
+    unused.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(unused)
+}
+
+/// Deletes its data for good. Docker refuses when a container uses it.
+pub async fn remove_volume(name: &str) -> Result<(), Error> {
+    let docker = Docker::connect_with_local_defaults()?;
+    docker.remove_volume(name, None::<RemoveVolumeOptions>).await
 }
 
 /// Whether an image is on this host.

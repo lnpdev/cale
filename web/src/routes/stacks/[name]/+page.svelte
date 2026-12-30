@@ -17,6 +17,7 @@
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import PendingRemoval from '#lib/components/PendingRemoval.svelte';
 	import Shell from '#lib/components/Shell.svelte';
+	import UnusedVolumes from '#lib/components/UnusedVolumes.svelte';
 	import { watchDeployment } from '#lib/deployment.svelte.ts';
 	import { watchStacks } from '#lib/stacks.svelte.ts';
 	import type { PageProps } from './$types';
@@ -129,6 +130,10 @@
 			error={deployment.error}
 			onclose={deployment.dismiss}
 		/>
+	{/if}
+
+	{#if stack}
+		<UnusedVolumes stack={name} deploying={locked} containerCount={containers.length} />
 	{/if}
 
 	<div class="tabs">

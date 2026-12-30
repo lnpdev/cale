@@ -436,6 +436,39 @@ impl Deployments {
     }
 }
 
+/// The part of `docker compose config` that Cale reads.
+#[derive(Deserialize)]
+struct Config {
+    #[serde(default)]
+    volumes: HashMap<String, VolumeConfig>,
+}
+
+#[derive(Deserialize)]
+struct VolumeConfig {
+    /// Full name on the Docker host, such as "blog_database".
+    name: String,
+}
+
+/// Returns the names of the volumes used by the services of these files, or `None` when
+/// the files are not valid.
+pub async fn configured_volumes(
+    stack: &str,
+    files: &StackFiles,
+) -> anyhow::Result<Option<Vec<String>>> {
+    // Without the profiles, volumes of optional services would be missing.
+    let output = compose_command(stack, Some(files))
+        .args(["--profile", "*", "config", "--format", "json"])
+        .stdin(Stdio::null())
+        .output()
+        .await?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let config: Config = serde_json::from_slice(&output.stdout)?;
+    let volumes = config.volumes.into_values();
+    Ok(Some(volumes.map(|volume| volume.name).collect()))
+}
+
 /// Without files, Compose finds the containers by their labels. Stopping a stack
 /// then works even when its files are broken or missing.
 fn compose_command(stack: &str, files: Option<&StackFiles>) -> Command {

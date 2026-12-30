@@ -33,6 +33,14 @@ pub fn router(state: AppState) -> Router {
             get(environments::deployment).post(environments::control_stack),
         )
         .route(
+            "/environments/{environment}/stacks/{stack}/unused-volumes",
+            get(environments::unused_volumes),
+        )
+        .route(
+            "/environments/{environment}/stacks/{stack}/unused-volumes/{volume}",
+            delete(environments::remove_volume),
+        )
+        .route(
             "/environments/{environment}/stacks/{stack}/history",
             get(environments::history),
         )

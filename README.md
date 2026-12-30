@@ -6,6 +6,7 @@ Cale is a self-hosted web interface to manage Docker containers and Compose stac
 - Redeploy, then wait until the containers are healthy or keep running before calling it a success.
 - Pull new images and redeploy, then remove the old ones if they can still be pulled again for a rollback.
 - Keep the files and exact images of each deployment, and roll back to any that worked.
+- See the volumes a stack left behind, and delete them.
 - Follow the logs of deployments and containers.
 
 ## Install

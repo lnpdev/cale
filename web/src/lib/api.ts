@@ -103,6 +103,12 @@ export interface HistoryDetails extends HistoryEntry {
 	images: { service: string; image: string; image_id: string; digest: string | null }[];
 }
 
+export interface Volume {
+	name: string;
+	/** ISO date. */
+	created_at: string | null;
+}
+
 type Fetch = typeof fetch;
 
 /** Throws an `ApiError` unless the server answers with a success. */
@@ -211,6 +217,17 @@ export const getDeployment = (stack: string) =>
 /** Only starts the action, follow it with `getDeployment`. */
 export const controlStack = (stack: string, action: StackAction) =>
 	post<void>(`${STACKS}/${encodeURIComponent(stack)}/deployment`, { action });
+
+/** Volumes that are not in the files of the stack anymore, nor in a container. */
+export const getUnusedVolumes = (stack: string) =>
+	request<Volume[]>(`${STACKS}/${encodeURIComponent(stack)}/unused-volumes`);
+
+/** Deletes its data for good. */
+export const deleteVolume = (stack: string, volume: string) =>
+	request<void>(
+		`${STACKS}/${encodeURIComponent(stack)}/unused-volumes/${encodeURIComponent(volume)}`,
+		{ method: 'DELETE' }
+	);
 
 /** Newest first. */
 export const getHistory = (stack: string) =>
