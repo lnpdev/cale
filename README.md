@@ -2,6 +2,11 @@
 
 Cale is a self-hosted web interface to manage Docker containers and Compose stacks, with a focus on reliable redeployments. Written in Rust and SvelteKit.
 
+- Create stacks, edit their compose and `.env` files, start, stop and remove them.
+- Redeploy, then wait until the containers are healthy or keep running before calling it a success.
+- Keep the files and exact images of each deployment, and roll back to any that worked.
+- Follow the logs of deployments and containers.
+
 ## Install
 
 Requires Docker with Compose, on an x86-64 Linux machine. In a new `cale` folder:
@@ -65,3 +70,7 @@ bun run build
 ```
 
 The frontend is embedded in the binary. Use `--listen` or `CALE_LISTEN` to change the address, and `--data-dir` or `CALE_DATA_DIR` to change where the database is stored (`./data` by default). New stacks go to a `stacks` folder next to it, unless `--stacks-dir` or `CALE_STACKS_DIR` says otherwise.
+
+## License
+
+[AGPL-3.0](LICENSE)
