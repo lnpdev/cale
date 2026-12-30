@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { logout } from '#lib/api.ts';
+	import { link } from '#lib/machine.ts';
+	import MachineSelect from './MachineSelect.svelte';
 	import Mark from './Mark.svelte';
 
 	let { username }: { username: string } = $props();
@@ -12,21 +14,24 @@
 </script>
 
 <header>
-	<a class="home" href="/"><span class="mark"><Mark /></span>Cale</a>
-	<a class="account" href="/account">{username}</a>
+	<a class="home" href={link('/')}><span class="mark"><Mark /></span>Cale</a>
+	<MachineSelect />
+	<a class="page" href={link('/machines')}>Machines</a>
+	<a class="page" href={link('/account')}>{username}</a>
 	<button onclick={leave}>Log out</button>
 </header>
 
 <style>
 	header {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-2);
 		padding: var(--space-2) 1.25rem;
 		background: var(--color-zinc);
 	}
 
-	.account {
+	.page {
 		color: inherit;
 	}
 

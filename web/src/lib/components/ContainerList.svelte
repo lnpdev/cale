@@ -7,6 +7,7 @@
 		type ContainerAction,
 		type Port
 	} from '#lib/api.ts';
+	import { link } from '#lib/machine.ts';
 	import PendingRemoval from './PendingRemoval.svelte';
 	import StateLabel from './StateLabel.svelte';
 
@@ -105,7 +106,7 @@
 					<td class="actions">
 						{#if logLinks}
 							<a
-								href="/containers/{encodeURIComponent(container.name)}"
+								href={link(`/containers/${encodeURIComponent(container.name)}`)}
 								aria-label="Logs of {container.name}">Logs</a
 							>
 						{/if}

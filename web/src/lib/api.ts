@@ -1,3 +1,5 @@
+import { currentMachine } from './machine.ts';
+
 export class ApiError extends Error {
 	constructor(
 		readonly status: number,
@@ -109,6 +111,17 @@ export interface Volume {
 	created_at: string | null;
 }
 
+/** Another machine managed from this server. */
+export interface Agent {
+	id: number;
+	name: string;
+	connected: boolean;
+	/** Whether it runs another version than the server. */
+	outdated: boolean;
+	/** Unix time in seconds, `null` until its first connection. */
+	last_seen_at: number | null;
+}
+
 type Fetch = typeof fetch;
 
 /** Throws an `ApiError` unless the server answers with a success. */
@@ -178,28 +191,38 @@ export const logout = () => post<void>('/auth/logout');
 export const changePassword = (current: string, password: string) =>
 	post<void>('/auth/password', { current, password });
 
-// The only environment until agents exist.
-const STACKS = '/environments/local/stacks';
+export const getAgents = () => request<Agent[]>('/agents');
 
-export const getStacks = () => request<StackListing>(STACKS);
+/** The token is only given here. */
+export const createAgent = (name: string) =>
+	post<{ id: number; token: string }>('/agents', { name });
+
+/** Nothing changes on the machine itself. */
+export const removeAgent = (id: number) => request<void>(`/agents/${id}`, { method: 'DELETE' });
+
+// Everything below is about the current machine.
+const environmentPath = () => `/environments/${encodeURIComponent(currentMachine())}`;
+const stacksPath = () => `${environmentPath()}/stacks`;
+
+export const getStacks = () => request<StackListing>(stacksPath());
 
 /** Only writes the files, deploy it with `controlStack`. */
 export const createStack = (name: string, compose: string, env: string) =>
-	post<void>(STACKS, { name, compose, env });
+	post<void>(stacksPath(), { name, compose, env });
 
 /** Drops a removed stack from the list with its history, its files are kept. */
 export const forgetStack = (stack: string) =>
-	request<void>(`${STACKS}/${encodeURIComponent(stack)}`, { method: 'DELETE' });
+	request<void>(`${stacksPath()}/${encodeURIComponent(stack)}`, { method: 'DELETE' });
 
 /** Follows the logs of a container. `since` is a Unix time in seconds, 0 for no limit. */
 export async function openLogs(container: string, since: number, signal: AbortSignal) {
-	const path = `/environments/local/containers/${encodeURIComponent(container)}/logs?since=${since}`;
+	const path = `${environmentPath()}/containers/${encodeURIComponent(container)}/logs?since=${since}`;
 	const response = await fetchApi(path, { signal });
 	return response.body;
 }
 
 export const getComposeFiles = (stack: string) =>
-	request<ComposeFile[]>(`${STACKS}/${encodeURIComponent(stack)}/compose`);
+	request<ComposeFile[]>(`${stacksPath()}/${encodeURIComponent(stack)}/compose`);
 
 /** `previous` is the content the edit started from. Fails if the file changed since. */
 export const saveComposeFile = (
@@ -208,47 +231,47 @@ export const saveComposeFile = (
 	content: string,
 	previous: string | null
 ) =>
-	send<void>('PUT', `${STACKS}/${encodeURIComponent(stack)}/compose`, { path, content, previous });
+	send<void>('PUT', `${stacksPath()}/${encodeURIComponent(stack)}/compose`, { path, content, previous });
 
 /** The last action run on a stack, `null` when there was none since Cale started. */
 export const getDeployment = (stack: string) =>
-	request<Deployment | null>(`${STACKS}/${encodeURIComponent(stack)}/deployment`);
+	request<Deployment | null>(`${stacksPath()}/${encodeURIComponent(stack)}/deployment`);
 
 /** Only starts the action, follow it with `getDeployment`. */
 export const controlStack = (stack: string, action: StackAction) =>
-	post<void>(`${STACKS}/${encodeURIComponent(stack)}/deployment`, { action });
+	post<void>(`${stacksPath()}/${encodeURIComponent(stack)}/deployment`, { action });
 
 /** Volumes that are not in the files of the stack anymore, nor in a container. */
 export const getUnusedVolumes = (stack: string) =>
-	request<Volume[]>(`${STACKS}/${encodeURIComponent(stack)}/unused-volumes`);
+	request<Volume[]>(`${stacksPath()}/${encodeURIComponent(stack)}/unused-volumes`);
 
 /** Deletes its data for good. */
 export const deleteVolume = (stack: string, volume: string) =>
 	request<void>(
-		`${STACKS}/${encodeURIComponent(stack)}/unused-volumes/${encodeURIComponent(volume)}`,
+		`${stacksPath()}/${encodeURIComponent(stack)}/unused-volumes/${encodeURIComponent(volume)}`,
 		{ method: 'DELETE' }
 	);
 
 /** Newest first. */
 export const getHistory = (stack: string) =>
-	request<HistoryEntry[]>(`${STACKS}/${encodeURIComponent(stack)}/history`);
+	request<HistoryEntry[]>(`${stacksPath()}/${encodeURIComponent(stack)}/history`);
 
 export const getHistoryDetails = (stack: string, id: string) =>
 	request<HistoryDetails>(
-		`${STACKS}/${encodeURIComponent(stack)}/history/${encodeURIComponent(id)}`
+		`${stacksPath()}/${encodeURIComponent(stack)}/history/${encodeURIComponent(id)}`
 	);
 
 /** Only starts it, follow it with `getDeployment`. */
 export const rollBack = (stack: string, id: number) =>
-	post<void>(`${STACKS}/${encodeURIComponent(stack)}/history/${id}/rollback`);
+	post<void>(`${stacksPath()}/${encodeURIComponent(stack)}/history/${id}/rollback`);
 
 /** Answers once the action is done, stopping can take a while. */
 export const controlContainer = (id: string, action: ContainerAction) =>
-	post<void>(`/environments/local/containers/${encodeURIComponent(id)}/${action}`);
+	post<void>(`${environmentPath()}/containers/${encodeURIComponent(id)}/${action}`);
 
 export const getEnvFile = (stack: string) =>
-	request<EnvFile>(`${STACKS}/${encodeURIComponent(stack)}/env`);
+	request<EnvFile>(`${stacksPath()}/${encodeURIComponent(stack)}/env`);
 
 /** `previous` is the content the edit started from. Fails if the file changed since. */
 export const saveEnvFile = (stack: string, content: string, previous: string | null) =>
-	send<void>('PUT', `${STACKS}/${encodeURIComponent(stack)}/env`, { content, previous });
+	send<void>('PUT', `${stacksPath()}/${encodeURIComponent(stack)}/env`, { content, previous });

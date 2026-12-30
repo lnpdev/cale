@@ -8,6 +8,7 @@ Cale is a self-hosted web interface to manage Docker containers and Compose stac
 - Keep the files and exact images of each deployment, and roll back to any that worked.
 - See the volumes a stack left behind, and delete them.
 - Follow the logs of deployments and containers.
+- Manage several machines from one place.
 
 ## Install
 
@@ -55,6 +56,31 @@ Cale lists every stack already running on the machine. To edit and redeploy thos
     volumes:
       - /home/me/docker:/home/me/docker
 ```
+
+## Several machines
+
+One Cale can manage the Docker of other machines. Each one runs an agent, from the same image, that connects to your Cale by itself: no port to open on that machine.
+
+1. In Cale, open **Machines** and add one. It gives you a `compose.yaml` with a token.
+2. On the other machine, save it in a new folder and run `docker compose up -d`.
+3. Once it is connected, choose it at the top of the page.
+
+The agent must be able to reach the address in `CALE_SERVER`, so `CALE_BIND` or a reverse proxy has to be set up first. Over the internet, always use HTTPS. The proxy has to forward the `Upgrade` header, with Nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:4280;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
+Whoever controls your Cale controls every machine connected to it. Removing a machine in Cale revokes its token, its containers keep running.
+
+The history and the `.env` files of a machine stay on it, in the `cale-agent-data` volume. A deployment that has started goes on if the connection is lost. Update the agents and the server together.
 
 ## Development
 

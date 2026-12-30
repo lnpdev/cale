@@ -1,6 +1,7 @@
 <!-- Title of a page, with a link to the page above it. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { link } from '#lib/machine.ts';
 
 	interface Props {
 		title: string;
@@ -13,7 +14,7 @@
 	let { title, back, children }: Props = $props();
 </script>
 
-<a href={back.href}>
+<a href={link(back.href)}>
 	<svg viewBox="0 0 12 12" aria-hidden="true">
 		<path d="M8 1 3 6 8 11" fill="none" stroke="currentColor" stroke-width="2" />
 	</svg>

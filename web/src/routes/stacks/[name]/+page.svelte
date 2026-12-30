@@ -19,6 +19,7 @@
 	import Shell from '#lib/components/Shell.svelte';
 	import UnusedVolumes from '#lib/components/UnusedVolumes.svelte';
 	import { watchDeployment } from '#lib/deployment.svelte.ts';
+	import { link } from '#lib/machine.ts';
 	import { watchStacks } from '#lib/stacks.svelte.ts';
 	import type { PageProps } from './$types';
 
@@ -60,7 +61,7 @@
 		forgetError = '';
 		try {
 			await forgetStack(name);
-			await goto('/');
+			await goto(link('/'));
 		} catch (cause) {
 			forgetError = cause instanceof ApiError ? cause.message : 'Something went wrong, try again';
 		}

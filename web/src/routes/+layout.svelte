@@ -3,6 +3,7 @@
 	import '#lib/styles/reset.css';
 	import '#lib/styles/tokens.css';
 	import favicon from '#lib/assets/favicon.svg';
+	import { currentMachine } from '#lib/machine.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
@@ -12,4 +13,7 @@
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-{@render children()}
+<!-- Starts over on another machine, nothing from the previous one may stay on screen. -->
+{#key currentMachine()}
+	{@render children()}
+{/key}

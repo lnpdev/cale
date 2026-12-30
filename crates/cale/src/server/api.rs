@@ -4,14 +4,11 @@ use axum::{
 };
 use serde::Serialize;
 
-use super::{AppState, auth, environments, error::ApiError};
+use super::{AppState, agents, auth, environments, error::ApiError};
 
-pub fn router(state: AppState) -> Router {
-    // New routes go here, unless they really have to work without a session.
-    let protected = Router::new()
-        .route("/auth/me", get(auth::me))
-        .route("/auth/logout", post(auth::logout))
-        .route("/auth/password", post(auth::change_password))
+/// Everything about a Docker host, served by the server and by the agents.
+fn environment_routes() -> Router<AppState> {
+    Router::new()
         .route(
             "/environments/{environment}/stacks",
             get(environments::stacks).post(environments::create_stack),
@@ -60,6 +57,32 @@ pub fn router(state: AppState) -> Router {
             "/environments/{environment}/containers/{container}/{action}",
             post(environments::control_container),
         )
+}
+
+/// Only reachable through the connection an agent opened to its server.
+pub fn agent_router(state: AppState) -> Router {
+    environment_routes()
+        .route_layer(middleware::from_fn(auth::trust_server))
+        .fallback(|| async { ApiError::NotFound })
+        .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
+        .with_state(state)
+}
+
+pub fn router(state: AppState) -> Router {
+    // New routes go here, unless they really have to work without a session.
+    let protected = Router::new()
+        .route("/auth/me", get(auth::me))
+        .route("/auth/logout", post(auth::logout))
+        .route("/auth/password", post(auth::change_password))
+        .route("/agents", get(agents::list).post(agents::create))
+        .route("/agents/{id}", delete(agents::remove))
+        .merge(
+            environment_routes().route_layer(middleware::from_fn_with_state(
+                state.clone(),
+                agents::forward,
+            )),
+        )
+        // Added last, so it runs first.
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_session,
@@ -70,7 +93,9 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", get(auth::setup_status))
         .route("/auth/register", post(auth::register))
         .route("/auth/register/code", post(auth::print_setup_code))
-        .route("/auth/login", post(auth::login));
+        .route("/auth/login", post(auth::login))
+        // Agents have a token instead of a session.
+        .route("/agents/connect", get(agents::connect));
 
     public
         .merge(protected)

@@ -5,6 +5,7 @@
 	import Field from '#lib/components/Field.svelte';
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import Shell from '#lib/components/Shell.svelte';
+	import { link } from '#lib/machine.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -34,7 +35,7 @@
 		created = true;
 		// If it cannot start, the page of the stack still has a Deploy button.
 		await controlStack(stack, 'deploy').catch(() => {});
-		await goto(`/stacks/${encodeURIComponent(stack)}`);
+		await goto(link(`/stacks/${encodeURIComponent(stack)}`));
 	}
 
 	function submit(event: SubmitEvent) {
@@ -43,6 +44,11 @@
 	}
 
 	beforeNavigate(({ type, cancel }) => {
+		// The deployment that follows has to start on the same machine.
+		if (pending && !created) {
+			cancel();
+			return;
+		}
 		if (created || !(compose || env)) return;
 		// When leaving the site, cancelling makes the browser ask by itself.
 		if (type === 'leave' || !confirm('Discard this new stack?')) cancel();

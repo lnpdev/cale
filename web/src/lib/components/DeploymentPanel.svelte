@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { getHistory, type Deployment } from '#lib/api.ts';
 	import { formatDate } from '#lib/history.ts';
+	import { link } from '#lib/machine.ts';
 	import StateLabel from './StateLabel.svelte';
 
 	interface Props {
@@ -56,7 +57,9 @@
 			{#if entry}
 				<p class="suggestion">
 					The last version that worked is from {formatDate(entry.started_at)}.
-					<a href="/stacks/{encodeURIComponent(stack)}/history/{entry.id}">See it and roll back</a>
+					<a href={link(`/stacks/${encodeURIComponent(stack)}/history/${entry.id}`)}>
+						See it and roll back
+					</a>
 				</p>
 			{/if}
 		{:catch}

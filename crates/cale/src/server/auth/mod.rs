@@ -17,8 +17,9 @@ use axum_extra::extract::CookieJar;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqlitePool};
 
+pub use self::session::{hash_token, random_hex};
 use self::{limiter::LoginLimiter, setup_code::SetupCode};
-use super::{AppState, error::ApiError, extract::JsonBody};
+use super::{AppState, agents::USER_HEADER, error::ApiError, extract::JsonBody};
 
 const MIN_PASSWORD_LENGTH: usize = 12;
 const MAX_USERNAME_LENGTH: usize = 32;
@@ -64,6 +65,19 @@ pub async fn require_session(
         .ok_or(ApiError::Unauthorized)?;
 
     request.extensions_mut().insert(user);
+    Ok(next.run(request).await)
+}
+
+/// On agents, the server already checked the session and tells who the user is.
+/// Accounts only exist on the server, so the id means nothing here.
+pub async fn trust_server(mut request: Request, next: Next) -> Result<Response, ApiError> {
+    let username = request
+        .headers()
+        .get(USER_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .ok_or(ApiError::Unauthorized)?
+        .to_owned();
+    request.extensions_mut().insert(User { id: 0, username });
     Ok(next.run(request).await)
 }
 

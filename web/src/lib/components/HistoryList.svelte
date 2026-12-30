@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ApiError, getHistory, type HistoryEntry } from '#lib/api.ts';
 	import { ACTION_LABELS, formatDate } from '#lib/history.ts';
+	import { link } from '#lib/machine.ts';
 	import HistoryStatus from './HistoryStatus.svelte';
 
 	interface Props {
@@ -53,7 +54,7 @@
 	<ul>
 		{#each entries as entry (entry.id)}
 			<li>
-				<a href="/stacks/{encodeURIComponent(stack)}/history/{entry.id}">
+				<a href={link(`/stacks/${encodeURIComponent(stack)}/history/${entry.id}`)}>
 					<span class="date">{formatDate(entry.started_at)}</span>
 					<span>{ACTION_LABELS[entry.action]} by {entry.username}</span>
 					<span><HistoryStatus {entry} /></span>

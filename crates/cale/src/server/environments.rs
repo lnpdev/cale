@@ -18,8 +18,9 @@ use crate::{
     stack_files::{EnvFile, FileError, StackFiles, TextFile},
 };
 
-/// The Docker host Cale itself runs on, the only environment until agents exist.
-const LOCAL: &str = "local";
+/// The Docker host this process runs on. Requests about other machines never get here,
+/// `agents::forward` sends them to their agent.
+pub const LOCAL: &str = "local";
 
 /// Lists the stacks that have containers, and the ones Cale remembers.
 pub async fn stacks(

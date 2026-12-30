@@ -36,8 +36,21 @@ enum Command {
         #[arg(long, env = "CALE_DATA_DIR", default_value = "data")]
         data_dir: PathBuf,
     },
-    /// Connect this Docker host to a Cale server (not implemented yet)
-    Agent,
+    /// Let a Cale server on another machine manage this Docker host
+    Agent {
+        /// Address of the server, such as https://cale.example.com
+        #[arg(long, env = "CALE_SERVER")]
+        server: String,
+        /// Given by the server when the machine is added
+        #[arg(long, env = "CALE_TOKEN", hide_env_values = true)]
+        token: String,
+        /// Directory holding the deployment history of this machine
+        #[arg(long, env = "CALE_DATA_DIR", default_value = "data")]
+        data_dir: PathBuf,
+        /// Directory where new stacks are created [default: "stacks" in the data directory]
+        #[arg(long, env = "CALE_STACKS_DIR")]
+        stacks_dir: Option<PathBuf>,
+    },
 }
 
 #[tokio::main]
@@ -65,6 +78,14 @@ async fn main() -> anyhow::Result<()> {
             println!("Log in with it, then change it from your account page.");
             Ok(())
         }
-        Command::Agent => anyhow::bail!("agent mode is not implemented yet"),
+        Command::Agent {
+            server,
+            token,
+            data_dir,
+            stacks_dir,
+        } => {
+            let stacks_dir = stacks_dir.unwrap_or_else(|| data_dir.join("stacks"));
+            server::run_agent(&server, &token, &data_dir, &stacks_dir).await
+        }
     }
 }

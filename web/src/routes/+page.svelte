@@ -2,6 +2,7 @@
 	import ContainerList from '#lib/components/ContainerList.svelte';
 	import Shell from '#lib/components/Shell.svelte';
 	import StackList from '#lib/components/StackList.svelte';
+	import { link } from '#lib/machine.ts';
 	import { watchStacks } from '#lib/stacks.svelte.ts';
 	import type { PageProps } from './$types';
 
@@ -17,7 +18,7 @@
 <Shell username={data.user.username} problem={docker.problem} onretry={docker.refresh}>
 	<div class="title">
 		<h1>Stacks</h1>
-		<a href="/new-stack">New stack</a>
+		<a href={link('/new-stack')}>New stack</a>
 	</div>
 
 	{#if docker.listing}

@@ -24,6 +24,8 @@ pub enum ApiError {
     StackExists,
     AlreadyDeploying,
     OwnContainer,
+    AgentOffline,
+    AgentConnected,
     Internal(anyhow::Error),
 }
 
@@ -127,6 +129,16 @@ impl IntoResponse for ApiError {
                 StatusCode::CONFLICT,
                 "own_container",
                 "Cale itself runs here and would stop halfway. Use docker compose on the host instead.".into(),
+            ),
+            Self::AgentOffline => (
+                StatusCode::BAD_GATEWAY,
+                "agent_offline",
+                "This machine is not connected. Check that its agent is running and can reach Cale.".into(),
+            ),
+            Self::AgentConnected => (
+                StatusCode::CONFLICT,
+                "agent_connected",
+                "An agent is already connected with this token".into(),
             ),
             Self::Internal(error) => {
                 // Details stay in the logs, clients only get a generic message.

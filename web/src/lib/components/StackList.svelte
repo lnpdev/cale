@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Container, ContainerState, Stack } from '#lib/api.ts';
+	import { link } from '#lib/machine.ts';
 	import StateLabel from './StateLabel.svelte';
 
 	let { stacks }: { stacks: Stack[] } = $props();
@@ -34,7 +35,7 @@
 	{#each stacks as stack (stack.name)}
 		{@const summary = summarize(stack.containers)}
 		<li>
-			<a href="/stacks/{encodeURIComponent(stack.name)}">
+			<a href={link(`/stacks/${encodeURIComponent(stack.name)}`)}>
 				<span class="stack">
 					<span class="name">{stack.name}</span>
 					<span class="services">

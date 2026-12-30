@@ -6,6 +6,7 @@
 	import PageTitle from '#lib/components/PageTitle.svelte';
 	import Shell from '#lib/components/Shell.svelte';
 	import { ACTION_LABELS, formatDate, formatDuration } from '#lib/history.ts';
+	import { link } from '#lib/machine.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -25,7 +26,7 @@
 		try {
 			await rollBack(data.name, id);
 			// The page of the stack shows how it goes.
-			await goto(back.href);
+			await goto(link(back.href));
 		} catch (cause) {
 			rollbackError = cause instanceof ApiError ? cause.message : 'Something went wrong, try again';
 		} finally {
