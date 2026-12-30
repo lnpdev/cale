@@ -29,6 +29,13 @@ enum Command {
         #[arg(long, env = "CALE_STACKS_DIR")]
         stacks_dir: Option<PathBuf>,
     },
+    /// Give an account a new random password, and log it out everywhere
+    ResetPassword {
+        username: String,
+        /// Directory holding the database
+        #[arg(long, env = "CALE_DATA_DIR", default_value = "data")]
+        data_dir: PathBuf,
+    },
     /// Connect this Docker host to a Cale server (not implemented yet)
     Agent,
 }
@@ -51,6 +58,12 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let stacks_dir = stacks_dir.unwrap_or_else(|| data_dir.join("stacks"));
             server::run(listen, &data_dir, &stacks_dir).await
+        }
+        Command::ResetPassword { username, data_dir } => {
+            let password = server::reset_password(&data_dir, &username).await?;
+            println!("New password: {password}");
+            println!("Log in with it, then change it from your account page.");
+            Ok(())
         }
         Command::Agent => anyhow::bail!("agent mode is not implemented yet"),
     }

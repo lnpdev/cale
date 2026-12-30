@@ -5,6 +5,7 @@ mod setup_code;
 
 use std::net::SocketAddr;
 
+use anyhow::Context;
 use axum::{
     Extension, Json,
     extract::{ConnectInfo, Request, State},
@@ -164,6 +165,71 @@ pub async fn logout(
 ) -> Result<(StatusCode, CookieJar), ApiError> {
     let jar = session::revoke(&state.db, jar).await?;
     Ok((StatusCode::NO_CONTENT, jar))
+}
+
+#[derive(Deserialize)]
+pub struct PasswordBody {
+    current: String,
+    password: String,
+}
+
+/// Logs out every other device.
+pub async fn change_password(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Extension(user): Extension<User>,
+    headers: HeaderMap,
+    jar: CookieJar,
+    JsonBody(body): JsonBody<PasswordBody>,
+) -> Result<(StatusCode, CookieJar), ApiError> {
+    validate_password(&body.password)?;
+    // A stolen session must not allow to guess the password.
+    if !state.auth.limiter.try_acquire(peer.ip()) {
+        return Err(ApiError::TooManyAttempts);
+    }
+
+    let current_hash: String = sqlx::query_scalar("SELECT password_hash FROM users WHERE id = ?")
+        .bind(user.id)
+        .fetch_one(&state.db)
+        .await?;
+    if !password::verify(body.current, current_hash).await? {
+        return Err(ApiError::WrongPassword);
+    }
+
+    state.auth.limiter.reset(peer.ip());
+    set_password(&state.db, user.id, body.password).await?;
+    let jar = session::create(&state.db, jar, &headers, user.id).await?;
+    Ok((StatusCode::NO_CONTENT, jar))
+}
+
+/// For someone locked out, run from the command line. Returns the new password.
+pub async fn reset_password(db: &SqlitePool, username: &str) -> anyhow::Result<String> {
+    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        .bind(username)
+        .fetch_optional(db)
+        .await?;
+    let id = id.with_context(|| format!("there is no account named {username}"))?;
+
+    let password = session::random_hex::<12>()?;
+    set_password(db, id, password.clone()).await?;
+    Ok(password)
+}
+
+/// Also ends every session of the user.
+async fn set_password(db: &SqlitePool, user_id: i64, password: String) -> anyhow::Result<()> {
+    let password_hash = password::hash(password).await?;
+    let mut transaction = db.begin().await?;
+    sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
+        .bind(password_hash)
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(())
 }
 
 pub async fn me(Extension(user): Extension<User>) -> Json<User> {

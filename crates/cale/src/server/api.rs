@@ -11,6 +11,7 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/auth/me", get(auth::me))
         .route("/auth/logout", post(auth::logout))
+        .route("/auth/password", post(auth::change_password))
         .route(
             "/environments/{environment}/stacks",
             get(environments::stacks).post(environments::create_stack),

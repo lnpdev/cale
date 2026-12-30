@@ -14,6 +14,12 @@ Then open http://localhost:4280. Creating an account needs a setup code, printed
 docker compose logs cale
 ```
 
+If you forget your password, get a new one with:
+
+```sh
+docker compose exec cale cale reset-password <username>
+```
+
 Accounts and the deployment history live in the `cale-data` volume. The `.env` files in the history are encrypted with `secret.key`, stored next to the database: back up both. Stacks created from Cale are written to `/opt/stacks` on the host.
 
 To edit and redeploy stacks that live elsewhere, mount their folder in `compose.yaml` too, at the same path inside the container.

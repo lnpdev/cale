@@ -85,6 +85,20 @@ pub async fn run(listen: SocketAddr, data_dir: &Path, stacks_dir: &Path) -> anyh
     Ok(())
 }
 
+/// Works while the server is running. Returns the new password.
+pub async fn reset_password(data_dir: &Path, username: &str) -> anyhow::Result<String> {
+    // Opening the database would create an empty one.
+    anyhow::ensure!(
+        data_dir.join("cale.db").exists(),
+        "no database in {}, check --data-dir",
+        data_dir.display()
+    );
+    let db = db::open(data_dir).await?;
+    let password = auth::reset_password(&db, username).await?;
+    db.close().await;
+    Ok(password)
+}
+
 fn router(state: AppState) -> Router {
     Router::new()
         .nest("/api", api::router(state))

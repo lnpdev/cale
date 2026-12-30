@@ -168,6 +168,10 @@ export const login = (username: string, password: string) =>
 
 export const logout = () => post<void>('/auth/logout');
 
+/** Logs out every other device. */
+export const changePassword = (current: string, password: string) =>
+	post<void>('/auth/password', { current, password });
+
 // The only environment until agents exist.
 const STACKS = '/environments/local/stacks';
 

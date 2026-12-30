@@ -15,6 +15,7 @@ pub enum ApiError {
     BadRequest(String),
     Unauthorized,
     InvalidCredentials,
+    WrongPassword,
     InvalidSetupCode,
     UsernameTaken,
     TooManyAttempts,
@@ -64,6 +65,12 @@ impl IntoResponse for ApiError {
                 StatusCode::UNAUTHORIZED,
                 "invalid_credentials",
                 "Wrong username or password".into(),
+            ),
+            // Not a 401, the session itself is valid.
+            Self::WrongPassword => (
+                StatusCode::FORBIDDEN,
+                "wrong_password",
+                "This is not your current password".into(),
             ),
             Self::InvalidSetupCode => (
                 StatusCode::FORBIDDEN,

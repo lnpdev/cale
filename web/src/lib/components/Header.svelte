@@ -12,8 +12,8 @@
 </script>
 
 <header>
-	<a href="/"><span class="mark"><Mark /></span>Cale</a>
-	<span>{username}</span>
+	<a class="home" href="/"><span class="mark"><Mark /></span>Cale</a>
+	<a class="account" href="/account">{username}</a>
 	<button onclick={leave}>Log out</button>
 </header>
 
@@ -26,7 +26,11 @@
 		background: var(--color-zinc);
 	}
 
-	a {
+	.account {
+		color: inherit;
+	}
+
+	.home {
 		display: flex;
 		align-items: center;
 		gap: 0.5625rem;
