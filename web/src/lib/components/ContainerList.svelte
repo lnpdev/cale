@@ -7,7 +7,7 @@
 		type ContainerAction,
 		type Port
 	} from '#lib/api.ts';
-	import { currentMachine, linkTo } from '#lib/machine.ts';
+	import { currentMachine, logsLink } from '#lib/machine.ts';
 	import PendingRemoval from './PendingRemoval.svelte';
 	import StateLabel from './StateLabel.svelte';
 
@@ -20,6 +20,8 @@
 		logLinks?: boolean;
 		/** Id of the machine they are on, the one of the page by default. */
 		machine?: string;
+		/** Name of the stack they belong to, if any. */
+		stack?: string;
 	}
 
 	let {
@@ -27,7 +29,8 @@
 		onchanged,
 		disabled = false,
 		logLinks = true,
-		machine = currentMachine()
+		machine = currentMachine(),
+		stack
 	}: Props = $props();
 
 	const LABELS: Record<ContainerAction, string> = {
@@ -114,7 +117,7 @@
 					<td class="actions">
 						{#if logLinks}
 							<a
-								href={linkTo(machine, `/containers/${encodeURIComponent(container.name)}`)}
+								href={logsLink(machine, container.name, stack)}
 								aria-label="Logs of {container.name}">Logs</a
 							>
 						{/if}
@@ -151,7 +154,7 @@
 
 	th,
 	td {
-		padding: 0.75rem 1rem;
+		padding: 0.5rem 1rem;
 		vertical-align: top;
 	}
 

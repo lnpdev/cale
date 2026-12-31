@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { tick, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import { ApiError } from '#lib/api.ts';
+	import { staysOnPage } from '#lib/machine.ts';
 	import CodeEditor from './CodeEditor.svelte';
 
 	interface Props {
@@ -11,24 +12,11 @@
 		yaml?: boolean;
 		save: (content: string, previous: string | null) => Promise<void>;
 		reload: () => Promise<string | null>;
-		/** Called after a save, when asked to redeploy too. */
-		ondeploy: () => void;
-		/** True while the stack is being redeployed. */
-		deploying: boolean;
 		/** Tells whether there are unsaved changes. */
 		onchanged: (changed: boolean) => void;
 	}
 
-	let {
-		path,
-		content,
-		yaml = false,
-		save,
-		reload,
-		ondeploy,
-		deploying,
-		onchanged
-	}: Props = $props();
+	let { path, content, yaml = false, save, reload, onchanged }: Props = $props();
 
 	/** Last known content of the file on disk. */
 	let original = $state(untrack(() => content));
@@ -45,34 +33,33 @@
 
 	$effect(() => onchanged(changed));
 
+	/** Returns whether it worked. */
 	async function run(action: () => Promise<void>) {
-		if (pending) return;
+		if (pending) return false;
 		pending = true;
 		error = '';
 		conflict = saved = false;
 		try {
 			await action();
+			return true;
 		} catch (cause) {
 			error = cause instanceof ApiError ? cause.message : 'Something went wrong, try again';
 			conflict = cause instanceof ApiError && cause.code === 'file_changed';
+			return false;
 		} finally {
 			pending = false;
 		}
 	}
 
-	function submit(deploy = false) {
-		if (!changed) return;
-		run(async () => {
+	/** Returns whether the file on disk is up to date. */
+	export async function saveChanges(): Promise<boolean> {
+		if (!changed) return true;
+		return run(async () => {
 			// Typing can go on while the request is pending.
 			const content = draft;
 			await save(content, original);
 			original = content;
 			saved = true;
-			if (deploy) {
-				// Lets `onchanged` report the save first.
-				await tick();
-				ondeploy();
-			}
 		});
 	}
 
@@ -89,10 +76,12 @@
 			revision++;
 		});
 
-	beforeNavigate(({ type, cancel }) => {
-		if (!changed) return;
+	beforeNavigate((navigation) => {
+		if (!changed || staysOnPage(navigation)) return;
 		// When leaving the site, cancelling makes the browser ask by itself.
-		if (type === 'leave' || !confirm(`Discard your unsaved changes to ${path}?`)) cancel();
+		if (navigation.type === 'leave' || !confirm(`Discard your unsaved changes to ${path}?`)) {
+			navigation.cancel();
+		}
 	});
 </script>
 
@@ -113,14 +102,7 @@
 		{:else if changed}
 			<button onclick={discard} disabled={pending}>Discard</button>
 		{/if}
-		<button onclick={() => submit()} disabled={!changed || pending}>Save</button>
-		<button
-			class="primary"
-			onclick={() => submit(true)}
-			disabled={!changed || pending || deploying}
-		>
-			Save and redeploy
-		</button>
+		<button onclick={saveChanges} disabled={!changed || pending} title="Ctrl+S">Save</button>
 	</div>
 
 	{#if error}
@@ -135,7 +117,7 @@
 			label={path}
 			{yaml}
 			onchange={(content) => (draft = content)}
-			onsave={() => submit()}
+			onsave={saveChanges}
 		/>
 	{/key}
 </section>
@@ -144,6 +126,7 @@
 	section {
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
+		align-content: start;
 		gap: var(--space-2);
 	}
 
@@ -155,7 +138,7 @@
 	}
 
 	h2 {
-		flex: 1 1 16rem;
+		flex: 1 1 12rem;
 		font-size: 1rem;
 		font-weight: 400;
 		overflow-wrap: anywhere;
@@ -176,17 +159,6 @@
 
 	button:hover {
 		background: var(--color-zinc);
-	}
-
-	.primary {
-		border-color: transparent;
-		background: var(--color-accent);
-		color: var(--color-on-accent);
-		font-weight: 600;
-	}
-
-	.primary:hover {
-		background: var(--color-accent-hover);
 	}
 
 	button:disabled {

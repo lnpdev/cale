@@ -1,6 +1,8 @@
 <!-- Frame shared by every page once logged in. -->
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import ActivityBar from './ActivityBar.svelte';
+	import CommandPalette from './CommandPalette.svelte';
 	import Header from './Header.svelte';
 
 	interface Props {
@@ -8,15 +10,30 @@
 		/** Shown above the page when not empty. */
 		problem: string;
 		onretry: () => void;
-		/** Shown in the header. */
-		filter?: Snippet;
 		children: Snippet;
 	}
 
-	let { username, problem, onretry, filter, children }: Props = $props();
+	let { username, problem, onretry, children }: Props = $props();
+
+	let searching = $state(false);
+
+	function onkeydown(event: KeyboardEvent) {
+		if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+		if (event.key.toLowerCase() !== 'k') return;
+		// Otherwise the browser or the file editor would use it.
+		event.preventDefault();
+		event.stopPropagation();
+		searching = true;
+	}
 </script>
 
-<Header {username} {filter} />
+<svelte:window onkeydowncapture={onkeydown} />
+
+<Header {username} onsearch={() => (searching = true)} />
+
+{#if searching}
+	<CommandPalette onclose={() => (searching = false)} />
+{/if}
 
 {#if problem}
 	<div class="problem" role="alert">
@@ -26,6 +43,8 @@
 {/if}
 
 <main>{@render children()}</main>
+
+<ActivityBar />
 
 <style>
 	.problem {
@@ -53,8 +72,10 @@
 	}
 
 	main {
-		max-width: 72rem;
+		max-width: 80rem;
+		/* Keeps the activity bar at the bottom of the window on short pages. */
+		min-height: calc(100dvh - 3.25rem);
 		margin: 0 auto;
-		padding: 2rem 1.25rem 4rem;
+		padding: 1.25rem 1.25rem 4rem;
 	}
 </style>

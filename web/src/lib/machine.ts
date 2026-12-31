@@ -27,6 +27,27 @@ export const link = (path: string) => linkTo(currentMachine(), path);
 export const linkTo = (machine: string, path: string) =>
 	machine === LOCAL ? path : withParameter(path, 'machine', machine);
 
+/** Address of a stack, to give to `link` or `linkTo`. */
+export const stackLink = (stack: string, tab?: string) =>
+	`/stacks/${encodeURIComponent(stack)}${tab ? `?tab=${tab}` : ''}`;
+
+/** Logs open next to the other containers of the stack, or on their own page without a stack. */
+export const logsLink = (machine: string, container: string, stack?: string) =>
+	linkTo(
+		machine,
+		stack === undefined
+			? `/containers/${encodeURIComponent(container)}`
+			: withParameter(stackLink(stack, 'logs'), 'container', container)
+	);
+
+/** Whether a navigation only changes what the current page shows, such as its tab. */
+export const staysOnPage = ({ from, to }: { from: { url: URL } | null; to: { url: URL } | null }) =>
+	from !== null &&
+	to !== null &&
+	from.url.origin === to.url.origin &&
+	from.url.pathname === to.url.pathname &&
+	from.url.searchParams.get('machine') === to.url.searchParams.get('machine');
+
 /** Id of the only machine to show in the list of stacks, `null` for all of them. */
 export const currentFilter = () => page.url.searchParams.get('filter');
 

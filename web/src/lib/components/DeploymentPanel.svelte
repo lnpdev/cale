@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getHistory, type Deployment } from '#lib/api.ts';
+	import { describe } from '#lib/deployment.svelte.ts';
 	import { formatDate } from '#lib/history.ts';
 	import { link } from '#lib/machine.ts';
 	import StateLabel from './StateLabel.svelte';
@@ -14,17 +15,7 @@
 
 	let { stack, deployment, error, onclose }: Props = $props();
 
-	const TEXTS = {
-		deploy: { running: 'Deploying...', succeeded: 'Deployed', failed: 'Deploy failed' },
-		update: { running: 'Updating...', succeeded: 'Updated', failed: 'Update failed' },
-		rollback: { running: 'Rolling back...', succeeded: 'Rolled back', failed: 'Rollback failed' },
-		start: { running: 'Starting...', succeeded: 'Started', failed: 'Start failed' },
-		stop: { running: 'Stopping...', succeeded: 'Stopped', failed: 'Stop failed' },
-		restart: { running: 'Restarting...', succeeded: 'Restarted', failed: 'Restart failed' },
-		remove: { running: 'Removing...', succeeded: 'Removed', failed: 'Remove failed' }
-	};
-
-	const text = $derived(deployment && TEXTS[deployment.action][deployment.status]);
+	const text = $derived(deployment && describe(deployment));
 
 	const canRollBack = $derived(
 		deployment?.status === 'failed' &&
