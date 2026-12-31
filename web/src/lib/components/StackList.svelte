@@ -1,6 +1,10 @@
+<!-- One line per stack, with its usual actions. Unfolds to show its containers. -->
 <script lang="ts">
-	import type { Container, ContainerState, Stack } from '#lib/api.ts';
-	import { linkTo, type Machine } from '#lib/machine.ts';
+	import { isActive, type Stack } from '#lib/api.ts';
+	import { describe, getRun, isRunning, startRun } from '#lib/deployment.svelte.ts';
+	import { linkTo, logsLink, stackLink, type Machine } from '#lib/machine.ts';
+	import { mostUrgent, summarize } from '#lib/state.ts';
+	import ContainerList from './ContainerList.svelte';
 	import MachineTag from './MachineTag.svelte';
 	import StateLabel from './StateLabel.svelte';
 
@@ -8,58 +12,123 @@
 		stacks: { stack: Stack; machine: Machine }[];
 		/** Not needed when there is only one machine. */
 		showMachines: boolean;
+		/** Called after an action on a container, to refresh the list. */
+		onchanged: () => Promise<void>;
 	}
 
-	let { stacks, showMachines }: Props = $props();
+	let { stacks, showMachines, onchanged }: Props = $props();
 
-	// The first state found in a stack gives its shape, so problems come first.
-	const PRIORITY: ContainerState[] = [
-		'failed',
-		'restarting',
-		'unhealthy',
-		'running',
-		'paused',
-		'stopped'
-	];
+	let list: HTMLUListElement;
 
-	/** Such as "1 failed, 2 running". */
-	function summarize(containers: Container[]) {
-		if (!containers.length) return { state: 'stopped' as const, text: 'Not deployed' };
+	/** Keys of the unfolded stacks. */
+	let unfolded = $state<string[]>([]);
 
-		const counts = PRIORITY.map((state) => ({
-			state,
-			count: containers.filter((c) => c.state === state).length
-		})).filter(({ count }) => count > 0);
+	function toggle(key: string, open = !unfolded.includes(key)) {
+		unfolded = unfolded.filter((other) => other !== key);
+		if (open) unfolded.push(key);
+	}
 
-		return {
-			state: counts[0].state,
-			text: counts.map(({ state, count }) => `${count} ${state}`).join(', ')
-		};
+	export function focusFirst() {
+		list.querySelector<HTMLElement>('a.open')?.focus();
+	}
+
+	/** Up and down go through the stacks, right and left unfold and fold them. */
+	function onkeydown(event: KeyboardEvent, key: string, foldable: boolean) {
+		if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+		if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+			const links = [...list.querySelectorAll<HTMLElement>('a.open')];
+			const index = links.indexOf(event.currentTarget as HTMLElement);
+			links[index + (event.key === 'ArrowDown' ? 1 : -1)]?.focus();
+		} else if (foldable && event.key === 'ArrowRight') toggle(key, true);
+		else if (foldable && event.key === 'ArrowLeft') toggle(key, false);
+		else return;
+		event.preventDefault();
 	}
 </script>
 
-<ul>
+<ul bind:this={list}>
 	{#each stacks as { stack, machine } (`${machine.id}/${stack.name}`)}
-		{@const summary = summarize(stack.containers)}
+		{@const key = `${machine.id}/${stack.name}`}
+		{@const { containers } = stack}
+		{@const summary = summarize(containers)}
+		{@const urgent = mostUrgent(containers)}
+		{@const run = getRun(machine.id, stack.name)}
+		{@const busy = isRunning(run)}
+		{@const open = containers.length > 0 && unfolded.includes(key)}
 		<li>
-			<a
-				class={{ 'with-machine': showMachines }}
-				href={linkTo(machine.id, `/stacks/${encodeURIComponent(stack.name)}`)}
-			>
-				<span class="stack">
-					<span class="name">{stack.name}</span>
-					<span class="services">
-						{stack.containers.map((c) => c.service ?? c.name).join(', ')}
-					</span>
-				</span>
+			<div class={['row', { 'with-machine': showMachines }]}>
+				{#if containers.length}
+					<button
+						class="fold"
+						aria-expanded={open}
+						aria-label="Containers of {stack.name}"
+						onclick={() => toggle(key)}
+					>
+						<svg class={{ open }} viewBox="0 0 12 12" aria-hidden="true">
+							<path d="M4 1 9 6 4 11" fill="none" stroke="currentColor" stroke-width="2" />
+						</svg>
+					</button>
+				{:else}
+					<span></span>
+				{/if}
+
+				<div class="stack">
+					<a
+						class="open"
+						href={linkTo(machine.id, stackLink(stack.name))}
+						onkeydown={(event) => onkeydown(event, key, containers.length > 0)}>{stack.name}</a
+					>
+					<div class="services">{containers.map((c) => c.service ?? c.name).join(', ')}</div>
+				</div>
+
 				{#if showMachines}
 					<MachineTag name={machine.name} />
 				{/if}
-				<StateLabel state={summary.state} text={summary.text} />
-				<svg viewBox="0 0 12 12" aria-hidden="true">
-					<path d="M4 1 9 6 4 11" fill="none" stroke="currentColor" stroke-width="2" />
-				</svg>
-			</a>
+
+				<div class="state">
+					{#if busy && run?.deployment}
+						{describe(run.deployment)}
+					{:else}
+						<StateLabel state={summary.state} text={summary.text} />
+					{/if}
+				</div>
+
+				<div class="actions">
+					{#if urgent}
+						<a
+							href={logsLink(machine.id, urgent.name, stack.name)}
+							aria-label="Logs of {stack.name}">Logs</a
+						>
+						{@const action = containers.some(isActive) ? 'restart' : 'start'}
+						<button
+							disabled={busy}
+							aria-label="{action === 'restart' ? 'Restart' : 'Start'} {stack.name}"
+							onclick={() => startRun(machine.id, stack.name, action)}
+						>
+							{action === 'restart' ? 'Restart' : 'Start'}
+						</button>
+					{/if}
+					<button
+						disabled={busy}
+						aria-label="{urgent ? 'Redeploy' : 'Deploy'} {stack.name}"
+						onclick={() => startRun(machine.id, stack.name, 'deploy')}
+					>
+						{urgent ? 'Redeploy' : 'Deploy'}
+					</button>
+				</div>
+			</div>
+
+			{#if open}
+				<div class="containers">
+					<ContainerList
+						{containers}
+						{onchanged}
+						disabled={busy}
+						machine={machine.id}
+						stack={stack.name}
+					/>
+				</div>
+			{/if}
 		</li>
 	{/each}
 </ul>
@@ -75,55 +144,140 @@
 		border-top: 1px solid var(--color-line);
 	}
 
-	a {
+	.row {
+		position: relative;
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) minmax(0, 18rem) 0.75rem;
+		grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 14rem) 15rem;
 		align-items: center;
-		gap: var(--space-3);
-		padding: 0.875rem 1rem;
-		color: inherit;
-		text-decoration: none;
+		gap: var(--space-2) var(--space-3);
+		padding: 0.375rem 0.75rem 0.375rem 0.5rem;
 	}
 
 	.with-machine {
-		grid-template-columns: minmax(0, 1fr) minmax(0, 10rem) minmax(0, 16rem) 0.75rem;
+		grid-template-columns: 2rem minmax(0, 1fr) minmax(0, 9rem) minmax(0, 14rem) 15rem;
 	}
 
-	a:hover {
+	.row:hover {
 		background: var(--color-zinc);
 	}
 
 	.stack {
-		display: grid;
+		min-width: 0;
+	}
+
+	.open {
+		color: inherit;
+		font-weight: 600;
+		text-decoration: none;
 		overflow-wrap: anywhere;
 	}
 
-	.name {
-		font-size: 1.125rem;
-		font-weight: 600;
+	/* The whole line opens the stack, except its buttons. */
+	a.open::after {
+		position: absolute;
+		inset: 0;
+		content: '';
 	}
 
-	a:hover .name {
+	a.open:focus-visible {
+		outline: none;
+	}
+
+	a.open:focus-visible::after {
+		outline: 2px solid var(--color-accent);
+		outline-offset: -2px;
+	}
+
+	.row:hover a.open {
 		text-decoration: underline;
 	}
 
-	.services,
-	svg {
+	.services {
+		overflow: hidden;
+		color: var(--color-muted);
+		font-size: 0.875rem;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.fold,
+	.actions {
+		/* Above the link that covers the line. */
+		position: relative;
+		z-index: 1;
+	}
+
+	.fold {
+		display: grid;
+		place-items: center;
+		width: 2rem;
+		height: 2rem;
+		padding: 0;
+		border: 0;
 		color: var(--color-muted);
 	}
 
-	@media (max-width: 45rem) {
-		a {
-			grid-template-columns: minmax(0, 1fr) 0.75rem;
-			gap: var(--space-2) var(--space-3);
+	svg {
+		width: 0.75rem;
+	}
+
+	svg.open {
+		rotate: 90deg;
+	}
+
+	.actions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.375rem;
+	}
+
+	.actions a {
+		padding: 0.25rem 0.5rem;
+		color: var(--color-accent);
+	}
+
+	button {
+		min-height: 2rem;
+		padding: 0 0.625rem;
+		border: 1px solid var(--color-edge);
+		border-radius: var(--radius);
+		background: none;
+		cursor: pointer;
+	}
+
+	button:hover {
+		background: var(--color-line);
+	}
+
+	button:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+
+	.containers {
+		padding: 0.25rem 0.75rem 0.75rem 3.5rem;
+	}
+
+	@media (max-width: 60rem) {
+		.row {
+			grid-template-columns: 2rem minmax(0, 1fr);
 		}
 
-		svg {
-			grid-area: 1 / 2 / span 2;
+		.row > :global(:nth-child(n + 3)) {
+			grid-column: 2;
 		}
 
-		.with-machine svg {
-			grid-row-end: span 3;
+		.actions {
+			justify-content: flex-start;
+		}
+
+		.actions a {
+			padding-left: 0;
+		}
+
+		.containers {
+			padding-left: 0.75rem;
 		}
 	}
 </style>

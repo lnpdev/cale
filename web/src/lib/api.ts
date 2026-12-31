@@ -244,8 +244,8 @@ export const saveComposeFile = (
 	send<void>('PUT', `${stacksPath()}/${encodeURIComponent(stack)}/compose`, { path, content, previous });
 
 /** The last action run on a stack, `null` when there was none since Cale started. */
-export const getDeployment = (stack: string) =>
-	request<Deployment | null>(`${stacksPath()}/${encodeURIComponent(stack)}/deployment`);
+export const getDeployment = (stack: string, machine?: string) =>
+	request<Deployment | null>(`${stacksPath(machine)}/${encodeURIComponent(stack)}/deployment`);
 
 /** Only starts the action, follow it with `getDeployment`. */
 export const controlStack = (stack: string, action: StackAction, machine?: string) =>

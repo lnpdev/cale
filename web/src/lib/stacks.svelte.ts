@@ -66,11 +66,15 @@ export function watchStacks() {
 	};
 }
 
+/** Last answers, so the list and the command palette open with something to show. */
+let lastMachines: Machine[] = [];
+let lastListings: Record<string, StackListing> = {};
+
 /** Same as `watchStacks`, for every machine at once. */
 export function watchAllStacks() {
-	let machines = $state.raw<Machine[]>([]);
+	let machines = $state.raw(lastMachines);
 	/** By machine id, like the problems. */
-	let listings = $state.raw<Record<string, StackListing>>({});
+	let listings = $state.raw(lastListings);
 	let problems = $state.raw<Record<string, string>>({});
 	let problem = $state('');
 
@@ -79,7 +83,7 @@ export function watchAllStacks() {
 		let failure = '';
 		try {
 			const listing = await getStacks(id, signal);
-			listings = { ...listings, [id]: listing };
+			listings = lastListings = { ...listings, [id]: listing };
 		} catch (cause) {
 			if (await isLoggedOut(cause)) return;
 			failure = signal.aborted ? 'No answer from this machine' : messageOf(cause);
@@ -89,7 +93,7 @@ export function watchAllStacks() {
 
 	async function refresh() {
 		try {
-			machines = withAgents(await getAgents());
+			machines = lastMachines = withAgents(await getAgents());
 			problem = '';
 		} catch (cause) {
 			if (!(await isLoggedOut(cause))) problem = messageOf(cause);
@@ -103,7 +107,7 @@ export function watchAllStacks() {
 	poll(refresh);
 
 	return {
-		/** Empty until the first answer. */
+		/** Empty until the first answer ever. */
 		get machines() {
 			return machines;
 		},

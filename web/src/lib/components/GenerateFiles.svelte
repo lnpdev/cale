@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { beforeNavigate } from '$app/navigation';
 	import { ApiError, generateFiles, saveGeneratedFiles, type GeneratedFiles } from '#lib/api.ts';
+	import { staysOnPage } from '#lib/machine.ts';
 	import CodeEditor from './CodeEditor.svelte';
 
 	interface Props {
@@ -46,10 +47,12 @@
 		});
 	}
 
-	beforeNavigate(({ type, cancel }) => {
-		if (!generated) return;
+	beforeNavigate((navigation) => {
+		if (!generated || staysOnPage(navigation)) return;
 		// When leaving the site, cancelling makes the browser ask by itself.
-		if (type === 'leave' || !confirm('Discard the generated files?')) cancel();
+		if (navigation.type === 'leave' || !confirm('Discard the generated files?')) {
+			navigation.cancel();
+		}
 	});
 </script>
 

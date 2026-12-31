@@ -1,10 +1,9 @@
 <script lang="ts">
-	import type { Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { logout } from '#lib/api.ts';
 	import Mark from './Mark.svelte';
 
-	let { username, filter }: { username: string; filter?: Snippet } = $props();
+	let { username, onsearch }: { username: string; onsearch: () => void } = $props();
 
 	async function leave() {
 		await logout();
@@ -14,7 +13,7 @@
 
 <header>
 	<a class="home" href="/"><span class="mark"><Mark /></span>Cale</a>
-	{@render filter?.()}
+	<button class="search" onclick={onsearch}>Go to or run <kbd>Ctrl K</kbd></button>
 	<a class="page" href="/machines">Machines</a>
 	<a class="page" href="/account">{username}</a>
 	<button onclick={leave}>Log out</button>
@@ -61,5 +60,20 @@
 
 	button:hover {
 		background: var(--color-line);
+	}
+
+	.search {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		margin-right: var(--space-2);
+		border: 1px solid var(--color-edge);
+		background: var(--color-bg);
+	}
+
+	kbd {
+		color: var(--color-muted);
+		font-family: inherit;
+		font-size: 0.875rem;
 	}
 </style>
